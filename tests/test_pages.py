@@ -166,3 +166,65 @@ def test_about_page_renders_real_metrics_and_dataset_bars(tmp_path):
     assert "Custom CNN baseline" in html
     assert "2,265,670" in html
     assert "100" in html
+
+
+def test_about_page_displays_ci_and_temperature_when_present(tmp_path):
+    import json
+
+    from app import create_app
+    from tests.conftest import FakeModelService
+
+    metrics_file = tmp_path / "metrics.json"
+    meta_file = tmp_path / "model_meta.json"
+    metrics_payload = {
+        "demo": False,
+        "evaluated_at": "2026-11-29T12:00:00+00:00",
+        "model": {
+            "name": "EfficientNetV2B0 transfer learning (head + fine-tuned, 4-view TTA)",
+            "input_size": [224, 224],
+            "parameters": 6251350,
+        },
+        "dataset": {
+            "total_images": 6577,
+            "class_totals": {
+                "plastic": 866,
+                "paper": 1050,
+                "cardboard": 891,
+                "glass": 2018,
+                "metal": 768,
+                "organic": 984,
+            },
+        },
+        "calibration": {"temperature": 1.18},
+        "test": {
+            "total": 989,
+            "accuracy": 0.972,
+            "ci_95": {"accuracy": [0.961, 0.982], "macro_f1": [0.958, 0.980]},
+            "macro_f1": 0.970,
+            "macro_precision": 0.971,
+            "macro_recall": 0.969,
+            "per_class": {
+                name: {"precision": 0.97, "recall": 0.97, "f1": 0.97, "support": 150}
+                for name in ("plastic", "paper", "cardboard", "glass", "metal", "organic")
+            },
+        },
+    }
+    metrics_file.write_text(json.dumps(metrics_payload), encoding="utf-8")
+    meta_file.write_text(json.dumps({"demo": False}), encoding="utf-8")
+
+    about_app = create_app(
+        {
+            "TESTING": True,
+            "DATABASE": str(tmp_path / "about_ci.db"),
+            "UPLOAD_FOLDER": str(tmp_path / "uploads"),
+            "MODEL_PATH": str(tmp_path / "missing.keras"),
+            "CLASS_NAMES_PATH": str(tmp_path / "missing_classes.json"),
+            "METRICS_PATH": str(metrics_file),
+            "MODEL_META_PATH": str(meta_file),
+        }
+    )
+    about_app.extensions["model_service"] = FakeModelService()
+    html = about_app.test_client().get("/about").get_data(as_text=True)
+    assert "EfficientNetV2B0" in html
+    assert "95% CI 96.1%" in html
+    assert "calibrated T=1.18" in html
