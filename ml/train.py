@@ -62,7 +62,9 @@ def set_seeds(seed: int = SEED) -> None:
     tf.random.set_seed(seed)
 
 
-def load_split(split: str, limit: int | None = None) -> tuple[np.ndarray, np.ndarray]:
+def load_split(
+    split: str, limit: int | None = None, image_size: tuple[int, int] = IMAGE_SIZE
+) -> tuple[np.ndarray, np.ndarray]:
     """Load one split into uint8 arrays using the shared OpenCV resize."""
     images: list[np.ndarray] = []
     labels: list[int] = []
@@ -77,7 +79,7 @@ def load_split(split: str, limit: int | None = None) -> tuple[np.ndarray, np.nda
             files = files[: max(1, limit // len(CLASS_NAMES))]
         for path in files:
             try:
-                images.append(resize_rgb(load_rgb(path)))
+                images.append(resize_rgb(load_rgb(path), size=image_size))
                 labels.append(index)
             except Exception as exc:  # noqa: BLE001
                 print(f"  Skipping unreadable file {path}: {exc}")
@@ -88,17 +90,42 @@ def load_split(split: str, limit: int | None = None) -> tuple[np.ndarray, np.nda
 
 
 def make_augmenter() -> tf.keras.Sequential:
-    """Light augmentation suitable for photos of single waste items."""
+    """Domain-robust augmentation for real-world and studio waste photos."""
     return tf.keras.Sequential(
         [
-            layers.RandomRotation(0.05, fill_mode="reflect", name="aug_rotate"),
-            layers.RandomFlip("horizontal", name="aug_flip"),
-            layers.RandomZoom(0.10, fill_mode="reflect", name="aug_zoom"),
-            layers.RandomTranslation(0.05, 0.05, fill_mode="reflect", name="aug_shift"),
-            layers.RandomBrightness(0.12, value_range=(0, 1), name="aug_brightness"),
+            layers.RandomFlip("horizontal_and_vertical", seed=SEED, name="aug_flip"),
+            layers.RandomRotation(0.12, fill_mode="reflect", seed=SEED, name="aug_rotate"),
+            layers.RandomZoom((-0.15, 0.10), fill_mode="reflect", seed=SEED, name="aug_zoom"),
+            layers.RandomTranslation(0.08, 0.08, fill_mode="reflect", seed=SEED, name="aug_shift"),
+            layers.RandomContrast(0.18, seed=SEED, name="aug_contrast"),
+            layers.RandomBrightness(0.14, value_range=(0, 1), seed=SEED, name="aug_brightness"),
         ],
         name="augmentation",
     )
+
+
+def _sample_beta(alpha: float) -> tf.Tensor:
+    g1 = tf.random.gamma(shape=[], alpha=alpha, beta=1.0)
+    g2 = tf.random.gamma(shape=[], alpha=alpha, beta=1.0)
+    return g1 / (g1 + g2 + 1e-8)
+
+
+def apply_mixup(
+    batch_images: tf.Tensor,
+    batch_labels: tf.Tensor,
+    batch_weights: tf.Tensor,
+    alpha: float,
+) -> tuple[tf.Tensor, tf.Tensor, tf.Tensor]:
+    """Blend pairs within a training batch to regularise boundaries and calibration."""
+    batch_size = tf.shape(batch_images)[0]
+    perm = tf.random.shuffle(tf.range(batch_size))
+    lam = _sample_beta(alpha)
+    lam_img = tf.cast(lam, batch_images.dtype)
+    lam_lbl = tf.cast(lam, batch_labels.dtype)
+    mixed_images = lam_img * batch_images + (1.0 - lam_img) * tf.gather(batch_images, perm)
+    mixed_labels = lam_lbl * batch_labels + (1.0 - lam_lbl) * tf.gather(batch_labels, perm)
+    mixed_weights = lam_lbl * batch_weights + (1.0 - lam_lbl) * tf.gather(batch_weights, perm)
+    return mixed_images, mixed_labels, mixed_weights
 
 
 def make_dataset(
@@ -107,8 +134,17 @@ def make_dataset(
     training: bool,
     batch_size: int,
     augmenter: tf.keras.Sequential | None = None,
+    class_weights: dict[int, float] | None = None,
+    mixup_alpha: float = 0.0,
 ):
-    """Build a tf.data pipeline that uses the shared [0,1] normalisation."""
+    """Build a tf.data pipeline yielding (images, one_hot_labels, sample_weights)."""
+    weight_lookup = tf.constant(
+        [
+            float(class_weights.get(i, 1.0)) if class_weights else 1.0
+            for i in range(len(CLASS_NAMES))
+        ],
+        dtype=tf.float32,
+    )
     dataset = tf.data.Dataset.from_tensor_slices((images, labels))
     if training:
         dataset = dataset.shuffle(
@@ -118,10 +154,17 @@ def make_dataset(
 
     def prepare(batch_images, batch_labels):
         batch_images = tf.cast(batch_images, tf.float32) / 255.0
+        one_hot = tf.one_hot(tf.cast(batch_labels, tf.int32), depth=len(CLASS_NAMES))
+        sample_weights = tf.gather(weight_lookup, tf.cast(batch_labels, tf.int32))
         if training and augmenter is not None:
             batch_images = augmenter(batch_images, training=True)
             batch_images = tf.clip_by_value(batch_images, 0.0, 1.0)
-        return batch_images, batch_labels
+        if training and mixup_alpha > 0.0:
+            batch_images, one_hot, sample_weights = apply_mixup(
+                batch_images, one_hot, sample_weights, mixup_alpha
+            )
+            batch_images = tf.clip_by_value(batch_images, 0.0, 1.0)
+        return batch_images, one_hot, sample_weights
 
     return dataset.map(prepare, num_parallel_calls=AUTOTUNE).prefetch(AUTOTUNE)
 
@@ -219,6 +262,8 @@ def main() -> int:
     parser.add_argument("--finetune-epochs", type=int, default=6)
     parser.add_argument("--baseline-epochs", type=int, default=6)
     parser.add_argument("--batch-size", type=int, default=32)
+    parser.add_argument("--label-smoothing", type=float, default=0.05)
+    parser.add_argument("--mixup-alpha", type=float, default=0.12)
     parser.add_argument("--output-dir", default=str(DEFAULT_OUTPUT_DIR))
     parser.add_argument(
         "--limit-train",
@@ -254,10 +299,16 @@ def main() -> int:
 
     augmenter = make_augmenter()
     train_dataset = make_dataset(
-        train_images, train_labels, True, args.batch_size, augmenter
+        train_images,
+        train_labels,
+        True,
+        args.batch_size,
+        augmenter,
+        class_weights=class_weights,
+        mixup_alpha=args.mixup_alpha,
     )
     val_dataset = make_dataset(
-        val_images, val_labels, False, args.batch_size, None
+        val_images, val_labels, False, args.batch_size, None, class_weights=None
     )
 
     transfer_history = {}
@@ -272,9 +323,12 @@ def main() -> int:
     model, base, feature_extractor, tail = build_transfer_model()
     feature_extractor.trainable = False
     tail.trainable = False
+    loss_fn = tf.keras.losses.CategoricalCrossentropy(
+        label_smoothing=max(0.0, float(args.label_smoothing))
+    )
     model.compile(
         optimizer=tf.keras.optimizers.Adam(learning_rate=1e-3),
-        loss="sparse_categorical_crossentropy",
+        loss=loss_fn,
         metrics=["accuracy"],
     )
     print(f"Trainable parameters: {model.count_params():,} total, "
@@ -284,7 +338,6 @@ def main() -> int:
         validation_data=val_dataset,
         epochs=args.head_epochs,
         shuffle=False,
-        class_weight=class_weights,
         callbacks=make_callbacks(checkpoint_head),
         verbose=1,
     )
@@ -308,7 +361,7 @@ def main() -> int:
                 layer.trainable = False
         model.compile(
             optimizer=tf.keras.optimizers.Adam(learning_rate=1e-4),
-            loss="sparse_categorical_crossentropy",
+            loss=loss_fn,
             metrics=["accuracy"],
         )
         print(
@@ -320,7 +373,6 @@ def main() -> int:
             validation_data=val_dataset,
             epochs=args.finetune_epochs,
             shuffle=False,
-            class_weight=class_weights,
             callbacks=make_callbacks(checkpoint_finetune),
             verbose=1,
         )
@@ -362,7 +414,7 @@ def main() -> int:
         baseline = build_baseline_model()
         baseline.compile(
             optimizer=tf.keras.optimizers.Adam(learning_rate=1e-3),
-            loss="sparse_categorical_crossentropy",
+            loss=tf.keras.losses.CategoricalCrossentropy(),
             metrics=["accuracy"],
         )
         print(f"Baseline parameters: {baseline.count_params():,}")
@@ -371,7 +423,6 @@ def main() -> int:
             validation_data=val_dataset,
             epochs=args.baseline_epochs,
             shuffle=False,
-            class_weight=class_weights,
             callbacks=make_callbacks(baseline_path),
             verbose=1,
         )
@@ -396,6 +447,8 @@ def main() -> int:
             "finetune_epochs": args.finetune_epochs,
             "baseline_epochs": args.baseline_epochs,
             "image_size": list(IMAGE_SIZE),
+            "label_smoothing": args.label_smoothing,
+            "mixup_alpha": args.mixup_alpha,
             "class_weights": class_weights,
             "selected_phase": selected_phase,
             "selected_val_accuracy": round(selected_val, 6),
