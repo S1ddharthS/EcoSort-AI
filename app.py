@@ -277,11 +277,18 @@ def _check_model_ready() -> ModelService:
     return service
 
 
+def _uncertainty_threshold(service=None) -> float:
+    if service is not None and getattr(service, "uncertain_threshold", None) is not None:
+        return float(service.uncertain_threshold)
+    return float(current_app.config["UNCERTAIN_THRESHOLD"])
+
+
 def _serialise_history_item(row: dict) -> dict:
     confidence = float(row["confidence"])
     image_path = row["image_path"]
     image_name = _safe_upload_name(image_path)
     image_file = _upload_folder() / image_name if image_name else None
+    threshold = _uncertainty_threshold(get_model())
     return {
         "id": row["id"],
         "category": row["predicted_class"],
@@ -291,7 +298,7 @@ def _serialise_history_item(row: dict) -> dict:
         "confidence": round(confidence, 4),
         "confidence_percent": round(confidence * 100),
         "confidence_label": confidence_label(confidence),
-        "uncertain": confidence < current_app.config["UNCERTAIN_THRESHOLD"],
+        "uncertain": confidence < threshold,
         "image_url": _image_url(image_path),
         "image_available": bool(image_file and image_file.is_file()),
         "created_at": row["created_at"],
@@ -382,6 +389,8 @@ def health():
         "model_loaded": service.loaded,
         "model_error": service.load_error,
         "demo_model": service.demo,
+        "backbone": getattr(service, "backbone", None),
+        "tta_enabled": bool(getattr(service, "tta_enabled", False)),
     }
     return jsonify(payload), 200 if status == "ok" else 503
 
@@ -423,7 +432,8 @@ def predict():
 
     config = current_app.config
     confidence = float(result["confidence"])
-    uncertain = confidence < config["UNCERTAIN_THRESHOLD"]
+    threshold = _uncertainty_threshold(service)
+    uncertain = confidence < threshold
     recommendation = None
     if not uncertain:
         recommendation = db.get_recommendation(result["category"])
@@ -468,12 +478,13 @@ def predict():
             logger.warning("Grad-CAM unavailable: %s", exc)
 
     logger.info(
-        "Prediction id=%s class=%s confidence=%.3f uncertain=%s source=%s",
+        "Prediction id=%s class=%s confidence=%.3f uncertain=%s source=%s latency_ms=%s",
         saved["id"],
         result["category"],
         confidence,
         uncertain,
         source_kind,
+        result.get("latency_ms"),
     )
 
     payload = {
@@ -488,6 +499,7 @@ def predict():
             "uncertain": uncertain,
             "image_url": _image_url(image_path),
             "created_at": saved["created_at"],
+            "tta": bool(result.get("tta", False)),
         },
         "top_predictions": result["top_predictions"],
         "recommendation": recommendation,
@@ -495,7 +507,7 @@ def predict():
         "tips": TIP_LIST if uncertain else [],
         "message": (
             "The model's best match was below "
-            f"{round(config['UNCERTAIN_THRESHOLD'] * 100)}% confidence, so no "
+            f"{round(threshold * 100)}% confidence, so no "
             "recycling advice is shown. Guessing could put the wrong item in "
             "the wrong bin."
             if uncertain

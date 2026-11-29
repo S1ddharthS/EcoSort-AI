@@ -49,7 +49,7 @@
       <div class="metric-card">
         <span class="metric-value">{{ metrics.test.accuracy | percent }}</span>
         <span class="metric-label">Accuracy</span>
-        <p>Correct predictions across all test images.</p>
+        <p>Correct predictions across all test images{% if metrics.test.ci_95 %} (95% CI {{ metrics.test.ci_95.accuracy[0] | percent }}–{{ metrics.test.ci_95.accuracy[1] | percent }}){% endif %}.</p>
       </div>
       <div class="metric-card">
         <span class="metric-value">{{ metrics.test.macro_f1 | percent }}</span>
@@ -70,7 +70,7 @@
 
     <div class="model-meta-line">
       {{ icon("info") }}
-      <p><strong>{{ metrics.model.name }}</strong> · {{ "{:,}".format(metrics.model.parameters) }} parameters · input {{ metrics.model.input_size[0] }}×{{ metrics.model.input_size[1] }} px · six-class softmax.</p>
+      <p><strong>{{ metrics.model.name }}</strong> · {{ "{:,}".format(metrics.model.parameters) }} parameters · input {{ metrics.model.input_size[0] }}×{{ metrics.model.input_size[1] }} px · six-class softmax{% if metrics.calibration %} · calibrated T={{ "%.2f"|format(metrics.calibration.temperature) }}{% endif %}.</p>
     </div>
 
     <div class="table-card">
@@ -97,14 +97,14 @@
     {% if metrics.baseline %}
     <div class="table-card baseline-card">
       <h3>Transfer learning vs. custom CNN baseline</h3>
-      <p class="table-intro">The custom CNN was trained from scratch on the same data. The MobileNetV2 transfer model is the one used by the app.</p>
+      <p class="table-intro">The custom CNN was trained from scratch on the same data. The {{ metrics.model.name }} model is the one used by the app.</p>
       <table class="metrics-table comparison-table">
         <thead>
           <tr><th scope="col">Model</th><th scope="col">Test accuracy</th><th scope="col">Macro F1</th></tr>
         </thead>
         <tbody>
           <tr>
-            <th scope="row">MobileNetV2 transfer learning</th>
+            <th scope="row">{{ metrics.model.name }}</th>
             <td data-label="Accuracy">{{ metrics.test.accuracy | percent }}</td>
             <td data-label="Macro F1">{{ metrics.test.macro_f1 | percent }}</td>
           </tr>
@@ -156,12 +156,12 @@
     {% if metrics and metrics.dataset.class_totals %}
     <div class="dataset-grid">
       <div class="dataset-copy">
-        <p><strong>{{ metrics.dataset.total_images }}</strong> real images were used in total, split about 70% training, 15% validation and 15% test. Data was de-duplicated and checked for corrupt files before splitting.</p>
-        <p><strong>TrashNet</strong> supplies plastic, paper, cardboard, glass and metal. Its sixth “trash” class was deliberately dropped because EcoSort does not have a mixed-trash category.</p>
-        <p>Organic images come from the <strong>biological</strong> subset of a public 12-class garbage classification dataset. These are food/food-waste photos, so garden waste is less represented.</p>
+        <p><strong>{{ metrics.dataset.total_images }}</strong> real images were used in total, split 70% training, 15% validation and 15% test. Exact MD5 duplicates, perceptual near-duplicates and cross-class collisions were removed before splitting.</p>
+        <p>The curated dataset combines <strong>TrashNet</strong> (studio recycling items across plastic, paper, cardboard, glass and metal, excluding mixed “trash”) with <strong>Garbage12</strong> (real-world photos across all recyclable categories plus its biological/organic subset).</p>
+        <p>Multi-source curation exposes the classifier to varied real-world lighting, backgrounds and container shapes—including amber, green and clear glass—while keeping every split strictly leak-free.</p>
         <div class="source-links">
           <a class="text-link" href="https://github.com/garythung/trashnet" target="_blank" rel="noopener noreferrer">TrashNet source {{ icon("arrow-right") }}</a>
-          <a class="text-link" href="https://huggingface.co/datasets/UdaraChamidu/Garbage-Classification-with-12-classes" target="_blank" rel="noopener noreferrer">Organic dataset source {{ icon("arrow-right") }}</a>
+          <a class="text-link" href="https://huggingface.co/datasets/UdaraChamidu/Garbage-Classification-with-12-classes" target="_blank" rel="noopener noreferrer">Garbage12 dataset source {{ icon("arrow-right") }}</a>
         </div>
       </div>
       <div class="class-bars">
@@ -189,7 +189,7 @@
     <ol class="pipeline-grid">
       <li class="pipeline-card"><span class="step-number">1</span><span class="pipeline-icon">{{ icon("camera") }}</span><h3>Capture</h3><p>The browser sends a JPEG frame or an uploaded file (max 5 MB).</p></li>
       <li class="pipeline-card"><span class="step-number">2</span><span class="pipeline-icon">{{ icon("image") }}</span><h3>Preprocess</h3><p>OpenCV resizes to 224 × 224, converts BGR to RGB and scales pixels to 0–1.</p></li>
-      <li class="pipeline-card"><span class="step-number">3</span><span class="pipeline-icon">{{ icon("scan") }}</span><h3>Classify</h3><p>MobileNetV2 transfer learning returns a probability for each of six classes.</p></li>
+      <li class="pipeline-card"><span class="step-number">3</span><span class="pipeline-icon">{{ icon("scan") }}</span><h3>Classify</h3><p>{{ metrics.model.name if metrics else "Transfer learning CNN" }} evaluates multi-view inputs (TTA) and temperature-calibrated probabilities across six classes.</p></li>
       <li class="pipeline-card"><span class="step-number">4</span><span class="pipeline-icon">{{ icon("leaf") }}</span><h3>Explain</h3><p>Grad-CAM highlights influential pixels. The result is stored with its guidance.</p></li>
     </ol>
   </section>
@@ -203,7 +203,7 @@
     <div class="limitations-grid">
       <div class="limitation-card">{{ icon("alert") }}<h3>Only six classes</h3><p>Batteries, clothes, electronics, mixed piles and unknown items are outside the model's vocabulary.</p></div>
       <div class="limitation-card">{{ icon("box") }}<h3>One item at a time</h3><p>The model looks at the whole photo. A pile of mixed waste can confuse it, and hidden materials are invisible.</p></div>
-      <div class="limitation-card">{{ icon("camera") }}<h3>Photos matter</h3><p>Low light, blur, clutter and unusual angles reduce confidence. The model learned mostly from studio-style object photos.</p></div>
+      <div class="limitation-card">{{ icon("camera") }}<h3>Photos matter</h3><p>Heavy blur, severe occlusion, extreme low light and tiny distant objects still reduce confidence and trigger the uncertainty fallback.</p></div>
       <div class="limitation-card">{{ icon("apple") }}<h3>Organic is food-led</h3><p>The organic class was trained on food/food-waste images. Garden waste and compost mixes may be less reliable.</p></div>
       <div class="limitation-card">{{ icon("map-pin") }}<h3>Rules are local</h3><p>Bin colours and accepted materials vary by city and country. Guidance here is general and marked where it varies.</p></div>
       <div class="limitation-card">{{ icon("info") }}<h3>Confidence is not certainty</h3><p>A softmax probability reflects the model's training, not a guarantee. Low-confidence results are not given a bin recommendation.</p></div>
