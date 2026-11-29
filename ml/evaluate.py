@@ -73,9 +73,10 @@ def resolve_input_size(model: tf.keras.Model) -> tuple[int, int]:
 
 
 def _source_from_filename(path: Path) -> str:
-    if path.name.startswith("tn__"):
+    stem = path.stem.lower()
+    if "_tn_" in stem:
         return "trashnet"
-    if path.name.startswith("g12__"):
+    if "_g12_" in stem:
         return "garbage12"
     return "other"
 
