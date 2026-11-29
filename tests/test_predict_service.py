@@ -7,11 +7,14 @@ import subprocess
 import sys
 from pathlib import Path
 
+import io
+
 import numpy as np
 import pytest
+from PIL import Image
 
 from database.db import CLASS_NAMES
-from ml.predict import ModelService, confidence_label
+from ml.predict import ModelService, apply_temperature, confidence_label
 
 
 def test_confidence_label_boundaries():
@@ -82,3 +85,49 @@ def test_importing_ml_predict_defers_tensorflow_and_gradcam():
         check=False,
     )
     assert proc.returncode == 0, proc.stderr
+
+
+def test_apply_temperature_preserves_order_and_calibration_direction():
+    raw = np.array([0.70, 0.20, 0.05, 0.02, 0.02, 0.01], dtype=np.float64)
+    identity = apply_temperature(raw, 1.0)
+    assert np.allclose(identity, raw)
+    sharper = apply_temperature(raw, 0.5)
+    softer = apply_temperature(raw, 2.0)
+    assert abs(float(sharper.sum()) - 1.0) < 1e-6
+    assert abs(float(softer.sum()) - 1.0) < 1e-6
+    assert sharper[0] > raw[0] > softer[0]
+
+
+def test_model_service_predict_supports_tta_and_temperature(tmp_path):
+    class _OrientationAwareModel:
+        def predict(self, batch, verbose=0):
+            outputs = []
+            for img in batch:
+                left = float(img[:, : img.shape[1] // 2, 0].mean())
+                right = float(img[:, img.shape[1] // 2 :, 0].mean())
+                if left >= right:
+                    outputs.append([0.80, 0.10, 0.04, 0.02, 0.02, 0.02])
+                else:
+                    outputs.append([0.40, 0.45, 0.05, 0.04, 0.03, 0.03])
+            return np.asarray(outputs, dtype=np.float32)
+
+    service = ModelService(
+        str(tmp_path / "missing.keras"), str(tmp_path / "class_names.json")
+    )
+    service.model = _OrientationAwareModel()
+    service.class_names = list(CLASS_NAMES)
+    service.tta_enabled = True
+    service.temperature = 0.8
+
+    img = Image.new("RGB", (80, 80), (0, 0, 0))
+    for y in range(80):
+        for x in range(40):
+            img.putpixel((x, y), (240, 20, 20))
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG")
+
+    result = service.predict(buf.getvalue())
+    assert result["tta"] is True
+    assert result["category"] == "plastic"
+    assert abs(sum(result["all_probabilities"].values()) - 1.0) < 1e-5
+    assert result["latency_ms"] >= 0.0

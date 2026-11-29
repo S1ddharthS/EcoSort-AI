@@ -10,6 +10,7 @@ from PIL import Image
 
 from ml.preprocess import (
     ImageValidationError,
+    build_tta_views,
     inspect_image_bytes,
     load_rgb,
     make_preview_jpeg,
@@ -130,3 +131,23 @@ def test_load_rgb_and_preview_handle_exif_orientation():
     with Image.open(io.BytesIO(preview)) as out:
         assert out.size == (40, 60)
         assert not out.getexif()
+
+
+def test_preprocess_image_accepts_custom_size(jpeg_bytes):
+    resized = preprocess_image(jpeg_bytes, size=(260, 260))
+    assert resized.shape == (260, 260, 3)
+    assert resized.dtype == np.float32
+
+
+def test_build_tta_views_produces_four_consistent_views():
+    img = np.zeros((100, 100, 3), dtype=np.float32)
+    img[:, :50, 0] = 0.8
+    img[20:80, 20:80, 1] = 0.4
+
+    views = build_tta_views(img, crop_fraction=0.80)
+    assert views.shape == (4, 100, 100, 3)
+    assert views.dtype == np.float32
+    assert np.allclose(views[0], img)
+    assert np.allclose(views[1], np.fliplr(img))
+    assert np.allclose(views[3], np.fliplr(views[2]))
+    assert float(views[2, :, :, 1].mean()) > float(img[:, :, 1].mean())
