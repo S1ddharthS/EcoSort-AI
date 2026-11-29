@@ -44,6 +44,16 @@ PROCESSED_DIR = ROOT / "data" / "processed"
 SEED = 42
 TRASHNET_CLASSES = ("cardboard", "glass", "metal", "paper", "plastic")
 TARGET_CLASSES = ("plastic", "paper", "cardboard", "glass", "metal", "organic")
+GARBAGE12_MAP = {
+    "plastic": "plastic",
+    "paper": "paper",
+    "cardboard": "cardboard",
+    "metal": "metal",
+    "biological": "organic",
+    "brown-glass": "glass",
+    "green-glass": "glass",
+    "white-glass": "glass",
+}
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
 
 TRASHNET_URL = (
@@ -122,51 +132,140 @@ def _find_organic_dir(raw_dir: Path, explicit: str | None = None) -> Path | None
     return None
 
 
-def download_data() -> None:
+def _find_garbage12_dir(raw_dir: Path) -> Path | None:
+    """Locate an extracted 12-class Garbage Classification folder."""
+    candidates = [
+        raw_dir / "garbage12" / "garbage_classification",
+        raw_dir / "garbage_classification",
+        raw_dir / "organic_waste" / "garbage_classification",
+    ]
+    for candidate in candidates:
+        if candidate.is_dir() and any(
+            (candidate / folder).is_dir() and _image_files(candidate / folder)
+            for folder in GARBAGE12_MAP
+        ):
+            return candidate
+    for folder in raw_dir.rglob("garbage_classification"):
+        if folder.is_dir() and any(
+            (folder / name).is_dir() for name in GARBAGE12_MAP
+        ):
+            return folder
+    return None
+
+
+def _extract_archives_if_present(raw_dir: Path) -> None:
+    """Extract local source archives into raw_dir when folders are not yet unpacked."""
+    trashnet_zip = raw_dir / "trashnet.zip"
+    if trashnet_zip.exists() and _find_trashnet_dir(raw_dir) is None:
+        print(f"Extracting {trashnet_zip.name} ...")
+        with zipfile.ZipFile(trashnet_zip) as archive:
+            archive.extractall(raw_dir / "trashnet")
+
+    for archive_name in ("garbage12b.zip", "garbage12.zip"):
+        archive_path = raw_dir / archive_name
+        if not archive_path.exists():
+            continue
+        existing = _find_garbage12_dir(raw_dir)
+        has_all = existing is not None and all(
+            (existing / folder).is_dir() for folder in GARBAGE12_MAP
+        )
+        if has_all:
+            break
+        target_root = raw_dir / "garbage12"
+        print(f"Extracting waste classes from {archive_name} ...")
+        with zipfile.ZipFile(archive_path) as archive:
+            for member in archive.namelist():
+                if "__MACOSX" in member or not member.lower().endswith(
+                    (".jpg", ".jpeg", ".png", ".webp")
+                ):
+                    continue
+                parts = member.split("/")
+                if len(parts) >= 3 and parts[1] in GARBAGE12_MAP:
+                    archive.extract(member, target_root)
+
+
+def download_data(raw_dir: Path = RAW_DIR) -> None:
     """Download the two public source archives (about 300 MB total)."""
-    RAW_DIR.mkdir(parents=True, exist_ok=True)
-    trashnet_zip = RAW_DIR / "trashnet.zip"
-    organic_zip = RAW_DIR / "garbage12.zip"
+    raw_dir.mkdir(parents=True, exist_ok=True)
+    trashnet_zip = raw_dir / "trashnet.zip"
+    organic_zip = raw_dir / "garbage12.zip"
 
     if not trashnet_zip.exists():
         print(f"Downloading TrashNet archive to {trashnet_zip} ...")
         urllib.request.urlretrieve(TRASHNET_URL, trashnet_zip)
-    if not organic_zip.exists():
+    if not organic_zip.exists() and not (raw_dir / "garbage12b.zip").exists():
         print(f"Downloading organic/bio archive (large) to {organic_zip} ...")
         urllib.request.urlretrieve(ORGANIC_URL, organic_zip)
 
-    if not (RAW_DIR / "trashnet" / "dataset-resized").exists():
-        print("Extracting TrashNet ...")
-        with zipfile.ZipFile(trashnet_zip) as archive:
-            archive.extractall(RAW_DIR / "trashnet")
-    organic_root = RAW_DIR / "organic_waste"
-    if not _find_organic_dir(RAW_DIR):
-        print("Extracting only the biological class from the organic archive ...")
-        with zipfile.ZipFile(organic_zip) as archive:
-            for name in archive.namelist():
-                if (
-                    "biological/" in name
-                    and name.lower().endswith((".jpg", ".jpeg", ".png", ".webp"))
-                    and "__MACOSX" not in name
-                ):
-                    archive.extract(name, organic_root)
+    _extract_archives_if_present(raw_dir)
 
 
 def collect_images(
-    trashnet_dir: Path, organic_dir: Path, max_organic: int | None = None
-) -> tuple[dict[str, list[Path]], dict]:
-    """Validate, de-duplicate and group images by target class."""
-    grouped: dict[str, list[Path]] = {name: [] for name in TARGET_CLASSES}
+    trashnet_dir: Path | None,
+    organic_dir: Path | None,
+    garbage12_dir: Path | None = None,
+    max_organic: int | None = None,
+) -> tuple[dict[str, list[tuple[Path, str]]], dict]:
+    """Validate, de-duplicate and group images as (path, source_tag) by class."""
+    grouped: dict[str, list[tuple[Path, str]]] = {name: [] for name in TARGET_CLASSES}
     seen_hashes: set[str] = set()
     bad_files: list[str] = []
     duplicates = 0
     per_source = {}
 
-    for name in TRASHNET_CLASSES:
-        folder = trashnet_dir / name
-        files = _image_files(folder)
-        kept = 0
-        for path in files:
+    if trashnet_dir is not None:
+        for name in TRASHNET_CLASSES:
+            folder = trashnet_dir / name
+            files = _image_files(folder)
+            kept = 0
+            for path in files:
+                if not _valid_image(path):
+                    bad_files.append(str(path))
+                    continue
+                digest = hashlib.md5(path.read_bytes()).hexdigest()
+                if digest in seen_hashes:
+                    duplicates += 1
+                    continue
+                seen_hashes.add(digest)
+                grouped[name].append((path, "tn"))
+                kept += 1
+            per_source[f"TrashNet/{name}"] = {"found": len(files), "kept": kept}
+            print(f"  TrashNet/{name:<10} found {len(files):4d}  usable {kept:4d}")
+
+    if garbage12_dir is not None:
+        for src_folder, target_name in GARBAGE12_MAP.items():
+            folder = garbage12_dir / src_folder
+            if not folder.is_dir():
+                continue
+            files = _image_files(folder)
+            if target_name == "organic" and max_organic:
+                random.Random(SEED).shuffle(files)
+                files = files[:max_organic]
+            kept = 0
+            for path in files:
+                if not _valid_image(path):
+                    bad_files.append(str(path))
+                    continue
+                digest = hashlib.md5(path.read_bytes()).hexdigest()
+                if digest in seen_hashes:
+                    duplicates += 1
+                    continue
+                seen_hashes.add(digest)
+                grouped[target_name].append((path, "g12"))
+                kept += 1
+            per_source[f"Garbage12/{src_folder}"] = {"found": len(files), "kept": kept}
+            print(f"  Garbage12/{src_folder:<12} found {len(files):4d}  usable {kept:4d}")
+
+    if organic_dir is not None and (
+        garbage12_dir is None or not (garbage12_dir / "biological").is_dir()
+    ):
+        organic_files = _image_files(organic_dir)
+        total_organic = len(organic_files)
+        random.Random(SEED).shuffle(organic_files)
+        if max_organic:
+            organic_files = organic_files[:max_organic]
+        kept_organic = 0
+        for path in organic_files:
             if not _valid_image(path):
                 bad_files.append(str(path))
                 continue
@@ -175,33 +274,13 @@ def collect_images(
                 duplicates += 1
                 continue
             seen_hashes.add(digest)
-            grouped[name].append(path)
-            kept += 1
-        per_source[f"TrashNet/{name}"] = {"found": len(files), "kept": kept}
-        print(f"  TrashNet/{name:<10} found {len(files):4d}  usable {kept:4d}")
-
-    organic_files = _image_files(organic_dir)
-    total_organic = len(organic_files)
-    random.Random(SEED).shuffle(organic_files)
-    if max_organic:
-        organic_files = organic_files[:max_organic]
-    kept_organic = 0
-    for path in organic_files:
-        if not _valid_image(path):
-            bad_files.append(str(path))
-            continue
-        digest = hashlib.md5(path.read_bytes()).hexdigest()
-        if digest in seen_hashes:
-            duplicates += 1
-            continue
-        seen_hashes.add(digest)
-        grouped["organic"].append(path)
-        kept_organic += 1
-    per_source["Organic/biological"] = {
-        "found": total_organic,
-        "kept": kept_organic,
-    }
-    print(f"  Organic (biological) found {total_organic:4d}  usable {kept_organic:4d}")
+            grouped["organic"].append((path, "g12"))
+            kept_organic += 1
+        per_source["Organic/biological"] = {
+            "found": total_organic,
+            "kept": kept_organic,
+        }
+        print(f"  Organic (biological) found {total_organic:4d}  usable {kept_organic:4d}")
 
     stats = {
         "bad_files_removed": len(bad_files),
@@ -215,8 +294,8 @@ def collect_images(
     return grouped, stats
 
 
-def split_and_copy(grouped: dict[str, list[Path]], output_dir: Path) -> dict:
-    """Create a stratified 70/15/15 split and copy files with random names."""
+def split_and_copy(grouped: dict[str, list[tuple[Path, str]]], output_dir: Path) -> dict:
+    """Create a stratified 70/15/15 split and copy files with source tags."""
     if not all(grouped[name] for name in TARGET_CLASSES):
         missing = [name for name in TARGET_CLASSES if not grouped[name]]
         raise SystemExit(f"Cannot continue: no usable images for {missing}.")
@@ -229,10 +308,10 @@ def split_and_copy(grouped: dict[str, list[Path]], output_dir: Path) -> dict:
         shutil.rmtree(output_dir)
 
     for name in TARGET_CLASSES:
-        files = grouped[name]
-        labels = [name] * len(files)
+        entries = grouped[name]
+        labels = [name] * len(entries)
         train_val, test = train_test_split(
-            files, test_size=0.15, random_state=SEED, shuffle=True, stratify=labels
+            entries, test_size=0.15, random_state=SEED, shuffle=True, stratify=labels
         )
         train, val = train_test_split(
             train_val,
@@ -241,22 +320,22 @@ def split_and_copy(grouped: dict[str, list[Path]], output_dir: Path) -> dict:
             shuffle=True,
             stratify=[name] * len(train_val),
         )
-        for split_name, split_files in (("train", train), ("val", val), ("test", test)):
+        for split_name, split_entries in (("train", train), ("val", val), ("test", test)):
             destination = output_dir / split_name / name
             destination.mkdir(parents=True, exist_ok=True)
             used_names: set[str] = set()
-            for source in split_files:
+            for source, source_tag in split_entries:
                 digest = hashlib.md5(source.read_bytes()).hexdigest()[:12]
                 suffix = source.suffix.lower()
-                filename = f"{name}_{digest}{suffix}"
+                filename = f"{name}_{source_tag}_{digest}{suffix}"
                 counter = 1
                 while filename in used_names:
-                    filename = f"{name}_{digest}_{counter}{suffix}"
+                    filename = f"{name}_{source_tag}_{digest}_{counter}{suffix}"
                     counter += 1
                 used_names.add(filename)
                 shutil.copy2(source, destination / filename)
                 split_counts[split_name][name] += 1
-        assert len(train) + len(val) + len(test) == len(files)
+        assert len(train) + len(val) + len(test) == len(entries)
 
     return split_counts
 
@@ -267,6 +346,11 @@ def main() -> int:
         "--download",
         action="store_true",
         help="Download the public archives if they are not present.",
+    )
+    parser.add_argument(
+        "--raw-dir",
+        default=str(RAW_DIR),
+        help="Directory containing raw datasets or archives.",
     )
     parser.add_argument(
         "--organic-source",
@@ -288,19 +372,29 @@ def main() -> int:
     random.seed(SEED)
     np.random.seed(SEED)
 
+    raw_dir = Path(args.raw_dir)
+    if not raw_dir.is_absolute():
+        raw_dir = ROOT / raw_dir
+
     if args.download:
         try:
-            download_data()
+            download_data(raw_dir)
         except Exception as exc:  # noqa: BLE001
             print(f"Download failed: {exc}", file=sys.stderr)
             print(
                 "Download the files manually using the instructions below.",
                 file=sys.stderr,
             )
+    elif raw_dir.exists():
+        _extract_archives_if_present(raw_dir)
 
-    trashnet_dir = _find_trashnet_dir(RAW_DIR)
-    organic_dir = _find_organic_dir(RAW_DIR, args.organic_source)
-    if trashnet_dir is None or organic_dir is None:
+    trashnet_dir = _find_trashnet_dir(raw_dir)
+    garbage12_dir = _find_garbage12_dir(raw_dir)
+    organic_dir = _find_organic_dir(raw_dir, args.organic_source)
+    if (trashnet_dir is None and garbage12_dir is None) or (
+        organic_dir is None
+        and (garbage12_dir is None or not (garbage12_dir / "biological").is_dir())
+    ):
         print("\nDataset files were not found.\n")
         print("Manual download steps:")
         print("  1. Download TrashNet (dataset-resized.zip):")
@@ -309,17 +403,21 @@ def main() -> int:
         print("     It must contain cardboard/, glass/, metal/, paper/, plastic/.")
         print("  2. Download the 12-class Garbage Classification archive:")
         print(f"     {ORGANIC_URL}")
-        print("     Extract only the biological/ folder to:")
-        print("     data/raw/organic_waste/garbage_classification/biological/")
+        print("     Extract it to: data/raw/garbage12/garbage_classification/")
         print("\nThen run: python ml/prepare_data.py")
         print("\nTrashNet's 'trash' folder is deliberately not used.\n")
         return 1
 
+    print(f"Raw folder      : {raw_dir}")
     print(f"TrashNet folder : {trashnet_dir}")
+    print(f"Garbage12 folder: {garbage12_dir}")
     print(f"Organic folder  : {organic_dir}")
     print("\nScanning and validating images ...")
     grouped, stats = collect_images(
-        trashnet_dir, organic_dir, max_organic=args.max_organic
+        trashnet_dir,
+        organic_dir,
+        garbage12_dir=garbage12_dir,
+        max_organic=args.max_organic,
     )
 
     print("\nCreating a stratified 70/15/15 split ...")
@@ -343,7 +441,7 @@ def main() -> int:
         },
         "sources": {
             "TrashNet": "Gary Thung & Mindy Yang (MIT licence); 'trash' class excluded",
-            "Organic": "12-class Garbage Classification dataset, 'biological' subset",
+            "Garbage12": "12-class Garbage Classification dataset (6 target waste classes)",
         },
         **stats,
     }
