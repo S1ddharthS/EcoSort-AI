@@ -115,9 +115,35 @@ def normalise_rgb(rgb: np.ndarray) -> np.ndarray:
     return rgb.astype(np.float32) / 255.0
 
 
-def preprocess_image(source: str | Path | bytes) -> np.ndarray:
-    """Return a normalised 224 x 224 x 3 float32 array ready for the model."""
-    return normalise_rgb(resize_rgb(load_rgb(source)))
+def preprocess_image(
+    source: str | Path | bytes, size: tuple[int, int] = IMAGE_SIZE
+) -> np.ndarray:
+    """Return a normalised float32 array (H x W x 3) ready for the model."""
+    return normalise_rgb(resize_rgb(load_rgb(source), size=size))
+
+
+def build_tta_views(
+    image: np.ndarray, crop_fraction: float = 0.88
+) -> np.ndarray:
+    """Create 4 deterministic test-time augmentation views for one normalised image.
+
+    Views: [original, horizontal flip, center crop, flipped center crop].
+    """
+    height, width = image.shape[:2]
+    flipped = np.ascontiguousarray(np.fliplr(image))
+    if not (0.5 <= crop_fraction < 1.0):
+        return np.stack([image, flipped], axis=0)
+
+    crop_h = max(16, int(round(height * crop_fraction)))
+    crop_w = max(16, int(round(width * crop_fraction)))
+    top = max(0, (height - crop_h) // 2)
+    left = max(0, (width - crop_w) // 2)
+    cropped = image[top : top + crop_h, left : left + crop_w]
+    zoomed = cv2.resize(
+        cropped, (width, height), interpolation=cv2.INTER_LINEAR
+    ).astype(np.float32)
+    zoomed_flipped = np.ascontiguousarray(np.fliplr(zoomed))
+    return np.stack([image, flipped, zoomed, zoomed_flipped], axis=0)
 
 
 def make_preview_jpeg(source: str | Path | bytes, max_side: int = 1000) -> bytes:
