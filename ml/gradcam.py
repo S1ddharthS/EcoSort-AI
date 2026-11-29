@@ -24,6 +24,20 @@ if TYPE_CHECKING:
     import tensorflow as tf
 
 
+def _output_ndim(layer) -> int | None:
+    """Return the rank of a layer's output tensor across Keras versions."""
+    shape = getattr(layer, "output_shape", None)
+    if shape is not None:
+        return len(shape)
+    try:
+        output = layer.output
+        if hasattr(output, "shape"):
+            return len(output.shape)
+    except Exception:  # noqa: BLE001
+        pass
+    return None
+
+
 def _pick_feature_layer(model: tf.keras.Model, preferred_name: str | None = None):
     """Choose a spatial feature layer for Grad-CAM.
 
@@ -31,22 +45,25 @@ def _pick_feature_layer(model: tf.keras.Model, preferred_name: str | None = None
     1. the layer recorded in model_meta.json;
     2. the named transfer-learning feature extractor;
     3. the last top-level Conv2D layer (custom CNN);
-    4. the first nested 4-D layer.
+    4. the deepest top-level 4-D spatial feature layer.
     """
     import tensorflow as tf
 
     if preferred_name:
         try:
             layer = model.get_layer(preferred_name)
-            if len(layer.output_shape) == 4:
+            if _output_ndim(layer) == 4:
                 return layer
         except (ValueError, AttributeError):
             pass
 
-    try:
-        return model.get_layer("mobilenet_features")
-    except ValueError:
-        pass
+    for candidate in ("feature_extractor", "mobilenet_features"):
+        try:
+            layer = model.get_layer(candidate)
+            if _output_ndim(layer) == 4:
+                return layer
+        except ValueError:
+            pass
 
     conv_layers = [
         layer for layer in model.layers if isinstance(layer, tf.keras.layers.Conv2D)
@@ -54,12 +71,12 @@ def _pick_feature_layer(model: tf.keras.Model, preferred_name: str | None = None
     if conv_layers:
         return conv_layers[-1]
 
-    for layer in model.layers:
-        try:
-            if len(layer.output_shape) == 4:
-                return layer
-        except (AttributeError, ValueError):
+    excluded = (tf.keras.layers.InputLayer, tf.keras.layers.Rescaling)
+    for layer in reversed(model.layers):
+        if isinstance(layer, excluded):
             continue
+        if _output_ndim(layer) == 4:
+            return layer
     raise ValueError("No spatial feature layer found for Grad-CAM.")
 
 
