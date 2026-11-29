@@ -10,27 +10,27 @@
 
 "EcoSort AI is an intelligent, privacy-first waste sorting assistant designed to solve municipal recycling contamination. Improper waste sorting costs billions globally in rejected recyclable batches and landfill methane emissions. EcoSort AI allows a user to photograph an item or use their device camera to instantly identify which of six common waste streams it belongs to—**plastic, paper, cardboard, glass, metal, or organic**. 
 
-Unlike black-box classifiers that make wild guesses on unclear images, EcoSort AI features an **honest confidence-thresholding system** (refusing to guess below 60% confidence) and provides **Grad-CAM visual explainability**, showing users exactly which visual features guided the decision. Backed by a fine-tuned MobileNetV2 architecture, it achieves a real measured **93.52% test accuracy** on 509 unseen images, running efficiently on standard commodity hardware."
+Unlike black-box classifiers that make wild guesses on unclear images, EcoSort AI features a **temperature-calibrated confidence-thresholding system** (refusing to guess below 60% confidence) and provides **Grad-CAM visual explainability**, showing users exactly which visual features guided the decision. Backed by a fine-tuned **EfficientNetV2B0** architecture with 4-view Test-Time Augmentation (TTA), it achieves a real measured **96.66% test accuracy** (`95% CI: 95.55%–97.67%`) across 989 held-out multi-source images and **96.00% accuracy** on unseen external real-world waste photos, while exporting to a compact `25.97 MB` CPU-friendly model."
 
 ---
 
 ## 2. Core Technical Architecture
 
 ### 2.1 The Machine Learning Pipeline
-- **Base Architecture**: MobileNetV2 (pre-trained on ImageNet-1k).
-- **Why MobileNetV2 over ResNet50 or VGG16?**:
-  - *Inverted Residual Blocks & Linear Bottlenecks*: Allows high representational capacity with drastically lower parameter count (2,265,670 parameters compared to ~25M for ResNet50 and ~138M for VGG16).
-  - *Depthwise Separable Convolutions*: Splits traditional standard convolution into depthwise spatial filtering followed by 1x1 pointwise channel projection. This cuts computational cost (FLOPs) by nearly 85-90%, making real-time CPU inference practical without requiring a dedicated GPU server.
-- **Input Dimension**: `224 × 224 × 3` RGB, normalized to `[0, 1]`.
-- **Training Strategy (Two-Stage Transfer Learning)**:
-  1. *Stage 1 (Feature Extraction)*: Frozen MobileNetV2 backbone; trained `GlobalAveragePooling2D` + `Dropout(0.25)` + `Dense(6, Softmax)` for 6 epochs with Adam (`1e-3`).
-  2. *Stage 2 (Fine-Tuning)*: Unfroze the last 30 layers of MobileNetV2 (keeping BatchNorm layers frozen), trained with a reduced learning rate ($1 \times 10^{-4}$) with `ReduceLROnPlateau` and `EarlyStopping` for 6 epochs.
-  3. *Class Imbalance Handling*: Stratified splitting with inverse-frequency class weights computed and supplied to the cross-entropy loss function.
+- **Base Architecture**: **EfficientNetV2B0** (pre-trained on ImageNet-1k), upgraded from our earlier MobileNetV2 baseline (`93.52%` TrashNet / `85.0%` real-world) to dramatically boost real-world generalization across cardboard, glass variants, and plastic.
+- **Why EfficientNetV2B0 over ResNet50 or ViT?**:
+  - *Fused-MBConv + MBConv Blocks & Compound Scaling*: Richer multi-scale texture representation (critical for telling crumpled paper vs cardboard or amber/green/clear glass apart) at just **6,251,350 parameters** (`25.97 MB` saved `.keras` without optimizer state) compared to ~25M–86M for ResNet50/ViT-B.
+  - *Multi-Source Leak-Free Dataset*: Curated **6,577** images from **TrashNet** and **Garbage12**, removing `2,381` exact MD5 duplicates and `8` perceptual near-duplicates/cross-class collisions (`dHash64` + `32×32 RGB MAD <= 2.5`) before stratified 70/15/15 splitting (`4,599 / 989 / 989`).
+- **Input Dimension**: `224 × 224 × 3` RGB normalized to `[0, 1]` externally, scaled via in-graph `Rescaling(255.0)` for EfficientNetV2's built-in preprocessing layers.
+- **Training & Serving Strategy**:
+  1. *Stage 1 (Head Feature Extraction)*: Frozen `EfficientNetV2B0` base; trained `GlobalAveragePooling2D -> LayerNormalization -> Dropout(0.30) -> Dense(256, swish, L2) -> Dropout(0.20) -> Dense(6, softmax)` for 6 epochs with `AdamW` (`lr=1e-3`, MixUp `alpha=0.12`, label smoothing `0.05`, and geometric/photometric augmentations), reaching `95.05%` validation accuracy.
+  2. *Stage 2 (Deep Fine-Tuning)*: Unfroze the top 75% of backbone layers (keeping `BatchNormalization` layers frozen for stability), trained with `AdamW` (`weight_decay=1e-4`) + `CosineDecay` (`initial_lr=2e-4`), peaking at **`97.37%` validation accuracy** (Epoch 10).
+  3. *Test-Time Augmentation (TTA) & Calibration*: Averages predictions across 4 deterministic views (`original`, horizontal flip, 88% center crop, flipped crop) compiled with `@tf.function`, then applies validation-fitted Temperature Scaling (`T = 0.5920`), reducing test ECE from `0.0711` to `0.0114`.
 
 ### 2.2 Explainable AI: Grad-CAM (Gradient-Weighted Class Activation Mapping)
 - **Concept**: Neural networks often suffer from the "black box" criticism. Grad-CAM visualizes what the model "looked at" when predicting a class.
 - **How it works mathematically**:
-  1. Take the feature activation map $A^k$ of the last convolutional layer (`Conv_1`, exposed as `mobilenet_features`).
+  1. Take the feature activation map $A^k$ of the last spatial layer (`top_activation`, exposed via `feature_extractor`).
   2. Compute the gradient of the class score $y^c$ with respect to feature map activations:
      $$\alpha_k^c = \frac{1}{Z} \sum_{i} \sum_{j} \frac{\partial y^c}{\partial A_{i,j}^k}$$
   3. Weight each activation map by its gradient importance $\alpha_k^c$ and apply a ReLU to retain only features that positively correlate with the predicted class:
@@ -49,28 +49,28 @@ Unlike black-box classifiers that make wild guesses on unclear images, EcoSort A
 
 ## 3. Real Experimental Results & Comparison
 
-| Metric | MobileNetV2 (EcoSort AI) | Custom Baseline CNN | Impact / Significance |
-| :--- | :---: | :---: | :--- |
-| **Test Accuracy** | **93.52%** | 46.56% | +46.96% improvement through transfer learning |
-| **Macro F1-Score** | **92.48%** | 42.59% | High balance across all categories |
-| **Parameters** | 2,265,670 | ~2.5M | Compact footprint with vastly superior representation |
-| **Test Set Size** | 509 images | 509 images | Held-out 15% split never seen during training |
-| **Inference Latency**| ~85 ms (CPU) | ~60 ms (CPU) | Real-time response for end-users |
+| Metric | EfficientNetV2B0 (4-View TTA, Current) | Prior MobileNetV2 Baseline | Historical Custom CNN | Impact / Significance |
+| :--- | :---: | :---: | :---: | :--- |
+| **Held-Out Test Accuracy** | **96.66%** (`95% CI: 95.55%–97.67%`) | 93.52% (TrashNet-led) | 46.56% | **+3.14%** on harder multi-source test set (`n=989`) |
+| **Macro F1-Score** | **96.52%** (`95% CI: 95.33%–97.56%`) | 92.48% | 42.59% | Balanced high F1 across all six waste classes |
+| **Unseen Real-World Acc (`Garbage12`)** | **96.00%** (576/600) | 85.00% (255/300) | — | **+11.0%** lift on wild non-studio photos |
+| **Test ECE (Calibration)** | **0.0114** (`T=0.592`, fit on `val`) | Uncalibrated | — | Reliable confidence (`97.4%` acc @ `0.60` gate) |
+| **Model Footprint** | **6,251,350 params (`25.97 MB`)** | 2,265,670 params | ~1.8–2.5M | Slim optimizer-stripped CPU-ready export |
 
-### Per-Class Test Breakdown:
-- **Organic**: 100% precision, 98.7% recall (F1: 99.3%) — distinct biological textures and colors.
-- **Metal**: 88.4% precision, 98.4% recall (F1: 93.1%) — metallic sheen and cylindrical contours.
-- **Paper**: 91.4% precision, 94.4% recall (F1: 92.9%) — flat texture and text patterns.
-- **Plastic**: 92.7% precision, 88.9% recall (F1: 90.8%) — transparent and colored polymer surfaces.
-- **Cardboard**: 96.3% precision, 85.3% recall (F1: 90.4%) — fibrous brown corrugated structures.
-- **Glass**: 87.2% precision, 89.5% recall (F1: 88.3%) — reflective bottles and jars.
+### Per-Class Held-Out Test Breakdown (`989` images, 4-View TTA):
+- **Cardboard**: 97.8% precision, 98.5% recall (**F1: 98.1%**, `n=134`) — lifted real-world external accuracy from 68% to 98%.
+- **Organic**: 97.3% precision, 98.0% recall (**F1: 97.6%**, `n=148`) — food & biological textures.
+- **Paper**: 96.9% precision, 98.1% recall (**F1: 97.5%**, `n=158`) — crisp separation from cardboard.
+- **Glass**: 96.7% precision, 97.0% recall (**F1: 96.9%**, `n=303`) — brown, green, and clear bottles/jars (`78% -> 96%` externally).
+- **Metal**: 93.4% precision, 97.4% recall (**F1: 95.4%**, `n=116`) — metallic cans & containers.
+- **Plastic**: 97.5% precision, 90.0% recall (**F1: 93.6%**, `n=130`) — high precision (`97.5%`), occasional clear-bottle confusion with glass.
 
 ---
 
 ## 4. Frequent Examiner Questions & Model Answers
 
 ### Q1: Why didn't you train a Vision Transformer (ViT) or ResNet152?
-**Answer**: "Vision Transformers require tens or hundreds of thousands of training samples to learn inductive biases that convolutional layers possess inherently. On small-to-medium datasets (~3,372 images), ViTs easily overfit. ResNet152 has over 60 million parameters and requires substantial RAM and computation. MobileNetV2 uses depthwise separable convolutions to deliver 93.52% accuracy with only 2,265,670 parameters, making it lightweight enough to run on low-cost edge devices or basic cloud instances."
+**Answer**: "Vision Transformers require huge pre-training or massive datasets to overcome weaker spatial inductive biases, and ResNet152 has ~60M parameters (`>230 MB`), which slows down CPU serving and bloats deployment. By combining **EfficientNetV2B0** (6.25M parameters, `25.97 MB` optimizer-stripped `.keras`), multi-source deduplicated training (`6,577` images), MixUp + label smoothing, and `@tf.function`-compiled 4-view TTA, we achieve **96.66% held-out accuracy** and **96.00% unseen real-world accuracy** smoothly on CPU."
 
 ### Q2: What happens if someone uploads a picture of a dog or a shoe?
 **Answer**: "This is where our safety thresholding is critical. In a traditional softmax network with $K=6$, the network is forced to distribute probabilities across the 6 waste classes. However, out-of-domain images typically yield diffuse probabilities where no single class reaches a confident score. When the top class probability is below our calibrated threshold of `0.60`, EcoSort AI triggers the **'Not Sure' fallback state**. It transparently informs the user that the item cannot be confidently identified and suggests manual guide lookup rather than misclassifying it."
@@ -92,7 +92,7 @@ Unlike black-box classifiers that make wild guesses on unclear images, EcoSort A
 ---
 
 ## 5. Summary of College Requirements Met
-- **Real working code**: Tested end-to-end with 78 automated unit, API, ML-service, and Playwright tests.
+- **Real working code**: Tested end-to-end with 85 automated unit, API, dataset-integrity, ML-service, and Playwright browser tests.
 - **Zero fake data or mock metrics**: All evaluation statistics derived from the held-out test split.
 - **Responsive & Accessible**: Works across smartphone, tablet, and desktop viewports.
 - **Course Integration**: Fully aligned with syllabus guidelines for *Emerging Technologies: A Primer (22ETP58)*.

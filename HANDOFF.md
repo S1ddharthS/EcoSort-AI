@@ -1,8 +1,8 @@
 # EcoSort AI — Project Handoff Note
 
-**Date**: 2026-11-28  
+**Date**: 2026-11-29  
 **Project**: EcoSort AI – An Intelligent Waste Classification and Recycling Recommendation System  
-**Status**: 100% Complete, Fully Verified, All 78 Tests Passing.
+**Status**: 100% Complete, Accuracy Upgraded (`96.66%` TTA Test / `96.00%` External Real-World), All 85 Tests Passing.
 
 ---
 
@@ -10,24 +10,27 @@
 
 ### A. Machine Learning Pipeline & Real Evaluation
 1. **Model Architecture**:
-   - Transfer learning using **MobileNetV2** (frozen feature extractor base + fine-tuned top blocks + dense classification head).
-   - Custom baseline CNN trained from scratch for direct empirical comparison.
+   - Transfer learning using **EfficientNetV2B0** (`6,251,350` params, slimmed `25.97 MB` `.keras`) with regularized `LayerNormalization -> Dropout(0.30) -> Dense(256, swish, L2) -> Dropout(0.20)` head, deep `AdamW + CosineDecay` fine-tuning, **4-view TTA**, **`@tf.function` inference**, and **validation-fitted Temperature Scaling (`T = 0.592`)**.
 2. **Dataset**:
-   - 3,372 images prepared across 6 classes: `plastic`, `paper`, `cardboard`, `glass`, `metal`, `organic`.
-   - Stratified 70/15/15 split: Train (2,356), Validation (507), Test (509).
+   - **6,577** leak-free images curated from **TrashNet** + **Garbage12** across 6 classes (`plastic: 866`, `paper: 1,050`, `cardboard: 891`, `glass: 2,018`, `metal: 768`, `organic: 984`), deduplicated with exact MD5 and perceptual `dHash64` + `32×32 RGB MAD` checks (removing `2,381` exact + `8` perceptual duplicates; `scripts/audit_dataset.py` verified `corrupt=0`, `md5_leaks=0`, `near_leaks=0`).
+   - Stratified 70/15/15 split: Train (`4,599`), Validation (`989`), Test (`989`).
 3. **Real Measured Metrics**:
-   - Evaluated on the 509 held-out test images via `ml/evaluate.py`.
-   - **Test Accuracy**: **93.52%** (vs 46.56% baseline CNN).
-   - **Macro F1-Score**: **92.48%** (vs 42.59% baseline CNN).
+   - Evaluated on the 989 held-out test images via `ml/evaluate.py`:
+     - **4-View TTA Test Accuracy**: **`96.66%`** (`95% bootstrap CI: 95.55%–97.67%`; single-view **`96.46%`**).
+     - **Macro F1-Score**: **`96.52%`** (`95% CI: 95.33%–97.56%`).
+     - **Per-Source Breakdown**: `TrashNet` (`n=369`) **`95.12%`**, `Garbage12` (`n=620`) **`97.58%`**.
+     - **Calibration (`val`-fit)**: `T = 0.5920`, reducing test ECE from `0.0711` to `0.0114` (`98.2%` coverage and `97.4%` selective accuracy at threshold `0.60`).
+   - External real-world ZIP test (`scripts/diagnose_real_world.py --samples 100`, 600 unseen Garbage12 images): **`96.00%` accuracy** (`96.00%` macro F1), lifting prior MobileNetV2 (`85.0%`) by **+11.0 points** (Cardboard `68% -> 98%`, Glass `78% -> 96%`, Metal `88% -> 97%`).
+   - Historical reference: initial TrashNet-only MobileNetV2 achieved `93.52%` on 509 images vs custom CNN `46.56%`.
    - Generated assets:
-     - `ml/model/metrics.json` (real, un-faked evaluation results).
-     - `ml/model/model_meta.json` (demo flag disabled, verified metrics enabled).
-     - `static/img/confusion_matrix.png` (real confusion matrix heatmap).
-     - `static/img/training_curves.png` (real training loss/accuracy curves).
+     - `ml/model/metrics.json` (real, un-faked evaluation, calibration, CI, and slice metrics).
+     - `ml/model/model_meta.json` (demo flag disabled, TTA & temperature config enabled).
+     - `static/img/confusion_matrix.png` (real 989-image held-out confusion matrix heatmap).
+     - `static/img/training_curves.png` (real 21-epoch training/validation curves).
 4. **Explainable AI (Grad-CAM)**:
-   - Functional Grad-CAM heatmap generation from the last convolutional layer (`mobilenet_features`), overlaid on user images to visualize decision regions.
+   - Generalized `ml/gradcam.py` feature discovery supporting nested `feature_extractor` (`EfficientNetV2B0` `top_activation`) and legacy `mobilenet_features` overlays.
 5. **Safety & Confidence Fallback**:
-   - Calibrated uncertainty threshold (`0.60`). Below 60% confidence, the app renders an honest "Not Sure" screen advising manual guide lookup instead of guessing.
+   - Calibrated uncertainty threshold (`0.60`) backed by temperature-scaled probabilities (`T = 0.592`). Below 60% confidence, the app renders an honest "Not Sure" screen advising manual guide lookup instead of guessing.
 
 ### B. Web Application & Backend
 1. **Flask Application (`app.py`)**:
@@ -52,10 +55,9 @@
 
 ### C. Testing & Verification
 1. **Automated Test Suite**:
-   - **78 tests** in total: 73 unit/API/database/ML-service tests + 5 Playwright browser end-to-end flow tests.
+   - **85 tests** in total: **80** unit/API/database/dataset-audit/ML-service tests + **5** Playwright browser end-to-end flow tests against the live `EfficientNetV2B0` TTA model.
    - **100% pass rate**.
-   - Root-cause bug in `tests/e2e/test_flows.py` resolved: fixed `ECOSORT_MODEL` environment variable inheritance so the E2E test server accurately loads the production model.
-   - Registered custom `e2e` mark in `pytest.ini` to eliminate all pytest warnings.
+   - Dataset integrity (`test_prepare_data.py`), TTA/temperature scaling (`test_preprocess.py`, `test_predict_service.py`), and About-page CI rendering (`test_pages.py`) covered alongside security, SQLite, and Playwright checks.
 2. **Responsive Screenshots**:
    - All 15 screenshots captured at 375px, 768px, and 1440px across Home, Classify, History, Learn, and About views in `screenshots/`.
 
@@ -77,7 +79,7 @@
 - [x] Learn search works, About shows real metrics, dark mode works
 - [x] No console errors, broken links or dead buttons
 - [x] Layout is clean on phone, tablet and desktop (15 screenshots reviewed)
-- [x] All 78 tests pass
+- [x] All 85 tests pass
 
 ---
 
