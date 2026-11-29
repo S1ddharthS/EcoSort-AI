@@ -1,75 +1,119 @@
 {
   "seed": 42,
-  "total_images": 3372,
+  "total_images": 6577,
   "splits": {
     "train": {
-      "plastic": 336,
-      "paper": 415,
-      "cardboard": 281,
-      "glass": 350,
-      "metal": 285,
-      "organic": 689
+      "plastic": 606,
+      "paper": 734,
+      "cardboard": 623,
+      "glass": 1412,
+      "metal": 536,
+      "organic": 688
     },
     "val": {
-      "plastic": 72,
-      "paper": 89,
-      "cardboard": 61,
-      "glass": 75,
-      "metal": 62,
+      "plastic": 130,
+      "paper": 158,
+      "cardboard": 134,
+      "glass": 303,
+      "metal": 116,
       "organic": 148
     },
     "test": {
-      "plastic": 72,
-      "paper": 90,
-      "cardboard": 61,
-      "glass": 76,
-      "metal": 62,
+      "plastic": 130,
+      "paper": 158,
+      "cardboard": 134,
+      "glass": 303,
+      "metal": 116,
       "organic": 148
     }
   },
   "split_totals": {
-    "train": 2356,
-    "val": 507,
-    "test": 509
+    "train": 4599,
+    "val": 989,
+    "test": 989
   },
   "class_totals": {
-    "plastic": 480,
-    "paper": 594,
-    "cardboard": 403,
-    "glass": 501,
-    "metal": 409,
-    "organic": 985
+    "plastic": 866,
+    "paper": 1050,
+    "cardboard": 891,
+    "glass": 2018,
+    "metal": 768,
+    "organic": 984
   },
   "sources": {
     "TrashNet": "Gary Thung & Mindy Yang (MIT licence); 'trash' class excluded",
-    "Organic": "12-class Garbage Classification dataset, 'biological' subset"
+    "Garbage12": "12-class Garbage Classification dataset (6 target waste classes)"
   },
   "bad_files_removed": 0,
-  "duplicates_removed": 3,
+  "duplicates_removed": 2389,
+  "exact_duplicates_removed": 2381,
+  "near_duplicates_removed": 8,
+  "cross_class_collisions_removed": 0,
   "per_source": {
     "TrashNet/cardboard": {
       "found": 403,
+      "usable_unique_md5": 403,
       "kept": 403
     },
     "TrashNet/glass": {
       "found": 501,
+      "usable_unique_md5": 501,
       "kept": 501
     },
     "TrashNet/metal": {
       "found": 410,
+      "usable_unique_md5": 409,
       "kept": 409
     },
     "TrashNet/paper": {
       "found": 594,
+      "usable_unique_md5": 594,
       "kept": 594
     },
     "TrashNet/plastic": {
       "found": 482,
+      "usable_unique_md5": 480,
       "kept": 480
     },
-    "Organic/biological": {
+    "Garbage12/plastic": {
+      "found": 865,
+      "usable_unique_md5": 387,
+      "kept": 386
+    },
+    "Garbage12/paper": {
+      "found": 1050,
+      "usable_unique_md5": 456,
+      "kept": 456
+    },
+    "Garbage12/cardboard": {
+      "found": 891,
+      "usable_unique_md5": 488,
+      "kept": 488
+    },
+    "Garbage12/metal": {
+      "found": 769,
+      "usable_unique_md5": 359,
+      "kept": 359
+    },
+    "Garbage12/biological": {
       "found": 985,
-      "kept": 985
+      "usable_unique_md5": 985,
+      "kept": 984
+    },
+    "Garbage12/brown-glass": {
+      "found": 607,
+      "usable_unique_md5": 492,
+      "kept": 491
+    },
+    "Garbage12/green-glass": {
+      "found": 629,
+      "usable_unique_md5": 536,
+      "kept": 532
+    },
+    "Garbage12/white-glass": {
+      "found": 780,
+      "usable_unique_md5": 495,
+      "kept": 494
     }
   }
 }

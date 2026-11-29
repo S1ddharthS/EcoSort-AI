@@ -1,0 +1,54 @@
+{
+  "data_dir": "data/processed",
+  "total_images": 6577,
+  "split_totals": {
+    "train": 4599,
+    "val": 989,
+    "test": 989
+  },
+  "splits": {
+    "train": {
+      "plastic": 606,
+      "paper": 734,
+      "cardboard": 623,
+      "glass": 1412,
+      "metal": 536,
+      "organic": 688
+    },
+    "val": {
+      "plastic": 130,
+      "paper": 158,
+      "cardboard": 134,
+      "glass": 303,
+      "metal": 116,
+      "organic": 148
+    },
+    "test": {
+      "plastic": 130,
+      "paper": 158,
+      "cardboard": 134,
+      "glass": 303,
+      "metal": 116,
+      "organic": 148
+    }
+  },
+  "source_mix": {
+    "train": {
+      "garbage12": 2933,
+      "trashnet": 1666
+    },
+    "val": {
+      "garbage12": 637,
+      "trashnet": 352
+    },
+    "test": {
+      "garbage12": 620,
+      "trashnet": 369
+    }
+  },
+  "corrupt_files_count": 0,
+  "corrupt_files": [],
+  "md5_cross_split_leaks": 0,
+  "near_duplicate_cross_split_leaks": 0,
+  "passed": true
+}
