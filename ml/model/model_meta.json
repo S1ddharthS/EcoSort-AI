@@ -1,9 +1,10 @@
 {
   "demo": false,
   "metrics_available": true,
-  "model_name": "MobileNetV2 transfer learning",
+  "backbone": "efficientnetv2-b0",
+  "model_name": "EfficientNetV2B0 transfer learning",
   "model_file": "ecosort_model.keras",
-  "baseline_file": "baseline_cnn.keras",
+  "baseline_file": null,
   "input_size": [
     224,
     224
@@ -16,13 +17,21 @@
     "metal",
     "organic"
   ],
-  "gradcam_layer": "mobilenet_features",
-  "trained_at": "2026-11-24T07:08:26+00:00",
+  "gradcam_layer": "feature_extractor",
+  "tta_enabled": true,
+  "temperature": 0.592,
+  "uncertain_threshold": 0.6,
+  "trained_at": "2026-11-29T09:34:02+00:00",
   "selected_phase": "fine-tune",
-  "validation_accuracy": 0.934911,
-  "note": "DEMO status is shown until evaluate.py has run on the held-out test set and written metrics.json.",
-  "test_accuracy": 0.9352,
-  "macro_f1": 0.9248,
-  "evaluated_at": "2026-11-24T14:52:50+00:00",
-  "evaluation_test_size": 509
+  "validation_accuracy": 0.9737,
+  "tta_views": 4,
+  "test_accuracy": 0.9666,
+  "single_view_accuracy": 0.9646,
+  "test_accuracy_ci95": [
+    0.9555,
+    0.9767
+  ],
+  "macro_f1": 0.9652,
+  "evaluated_at": "2026-11-29T09:39:34+00:00",
+  "evaluation_test_size": 989
 }
