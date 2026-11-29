@@ -78,18 +78,33 @@ def _image_files(folder: Path) -> list[Path]:
     )
 
 
+def _inspect_source_image(path: Path) -> tuple[str, int, np.ndarray] | None:
+    """Decode an image, validate dimensions, and return (md5, dhash64, thumb32)."""
+    try:
+        raw = path.read_bytes()
+        data = np.frombuffer(raw, dtype=np.uint8)
+        image = cv2.imdecode(data, cv2.IMREAD_COLOR)
+        if image is None or image.shape[0] < 32 or image.shape[1] < 32:
+            return None
+        digest = hashlib.md5(raw).hexdigest()
+        gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+        small = cv2.resize(gray, (9, 8), interpolation=cv2.INTER_AREA)
+        diff = small[:, 1:] > small[:, :-1]
+        dhash = 0
+        for bit in diff.flatten():
+            dhash = (dhash << 1) | int(bit)
+        rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+        thumb32 = cv2.resize(rgb, (32, 32), interpolation=cv2.INTER_AREA).astype(
+            np.float32
+        )
+        return digest, dhash, thumb32
+    except (OSError, cv2.error):
+        return None
+
+
 def _valid_image(path: Path) -> bool:
     """Check that OpenCV can decode the file and it is big enough."""
-    try:
-        data = np.fromfile(str(path), dtype=np.uint8)
-        image = cv2.imdecode(data, cv2.IMREAD_COLOR)
-        return (
-            image is not None
-            and image.shape[0] >= 32
-            and image.shape[1] >= 32
-        )
-    except (OSError, cv2.error):
-        return False
+    return _inspect_source_image(path) is not None
 
 
 def _find_trashnet_dir(raw_dir: Path) -> Path | None:
@@ -200,6 +215,63 @@ def download_data(raw_dir: Path = RAW_DIR) -> None:
     _extract_archives_if_present(raw_dir)
 
 
+def _deduplicate_perceptual(
+    candidates: list[dict], mad_threshold: float = 2.5
+) -> tuple[list[dict], int, int]:
+    """Remove near-duplicates and drop ambiguous cross-class collisions."""
+    buckets: dict[int, list[int]] = {}
+    for idx, item in enumerate(candidates):
+        buckets.setdefault(item["dhash"], []).append(idx)
+
+    keep_indices: list[int] = []
+    near_duplicates = 0
+    cross_class_collisions = 0
+
+    for indices in buckets.values():
+        if len(indices) == 1:
+            keep_indices.append(indices[0])
+            continue
+
+        visited: set[int] = set()
+        for start in indices:
+            if start in visited:
+                continue
+            cluster = [start]
+            visited.add(start)
+            queue = [start]
+            while queue:
+                curr = queue.pop()
+                for other in indices:
+                    if other in visited:
+                        continue
+                    mad = float(
+                        np.mean(
+                            np.abs(
+                                candidates[curr]["thumb32"]
+                                - candidates[other]["thumb32"]
+                            )
+                        )
+                    )
+                    if mad <= mad_threshold:
+                        visited.add(other)
+                        cluster.append(other)
+                        queue.append(other)
+
+            classes = {candidates[i]["target"] for i in cluster}
+            if len(classes) > 1:
+                cross_class_collisions += len(cluster)
+                continue
+            keep_indices.append(cluster[0])
+            near_duplicates += len(cluster) - 1
+
+    keep_indices.sort()
+    return (
+        [candidates[i] for i in keep_indices],
+        near_duplicates,
+        cross_class_collisions,
+    )
+
+
 def collect_images(
     trashnet_dir: Path | None,
     organic_dir: Path | None,
@@ -209,28 +281,53 @@ def collect_images(
     """Validate, de-duplicate and group images as (path, source_tag) by class."""
     grouped: dict[str, list[tuple[Path, str]]] = {name: [] for name in TARGET_CLASSES}
     seen_hashes: set[str] = set()
+    candidates: list[dict] = []
     bad_files: list[str] = []
-    duplicates = 0
-    per_source = {}
+    exact_duplicates = 0
+    per_source: dict[str, dict[str, int]] = {}
+
+    def ingest_files(
+        files: list[Path],
+        target_name: str,
+        source_tag: str,
+        source_label: str,
+        found_total: int | None = None,
+    ) -> None:
+        nonlocal exact_duplicates
+        usable = 0
+        for path in files:
+            inspected = _inspect_source_image(path)
+            if inspected is None:
+                bad_files.append(str(path))
+                continue
+            digest, dhash, thumb32 = inspected
+            if digest in seen_hashes:
+                exact_duplicates += 1
+                continue
+            seen_hashes.add(digest)
+            candidates.append(
+                {
+                    "path": path,
+                    "target": target_name,
+                    "source_tag": source_tag,
+                    "source_label": source_label,
+                    "dhash": dhash,
+                    "thumb32": thumb32,
+                }
+            )
+            usable += 1
+        found = len(files) if found_total is None else found_total
+        per_source[source_label] = {"found": found, "usable_unique_md5": usable, "kept": 0}
+        print(f"  {source_label:<24} found {found:4d}  usable {usable:4d}")
 
     if trashnet_dir is not None:
         for name in TRASHNET_CLASSES:
-            folder = trashnet_dir / name
-            files = _image_files(folder)
-            kept = 0
-            for path in files:
-                if not _valid_image(path):
-                    bad_files.append(str(path))
-                    continue
-                digest = hashlib.md5(path.read_bytes()).hexdigest()
-                if digest in seen_hashes:
-                    duplicates += 1
-                    continue
-                seen_hashes.add(digest)
-                grouped[name].append((path, "tn"))
-                kept += 1
-            per_source[f"TrashNet/{name}"] = {"found": len(files), "kept": kept}
-            print(f"  TrashNet/{name:<10} found {len(files):4d}  usable {kept:4d}")
+            ingest_files(
+                _image_files(trashnet_dir / name),
+                name,
+                "tn",
+                f"TrashNet/{name}",
+            )
 
     if garbage12_dir is not None:
         for src_folder, target_name in GARBAGE12_MAP.items():
@@ -238,59 +335,55 @@ def collect_images(
             if not folder.is_dir():
                 continue
             files = _image_files(folder)
+            total_found = len(files)
             if target_name == "organic" and max_organic:
                 random.Random(SEED).shuffle(files)
                 files = files[:max_organic]
-            kept = 0
-            for path in files:
-                if not _valid_image(path):
-                    bad_files.append(str(path))
-                    continue
-                digest = hashlib.md5(path.read_bytes()).hexdigest()
-                if digest in seen_hashes:
-                    duplicates += 1
-                    continue
-                seen_hashes.add(digest)
-                grouped[target_name].append((path, "g12"))
-                kept += 1
-            per_source[f"Garbage12/{src_folder}"] = {"found": len(files), "kept": kept}
-            print(f"  Garbage12/{src_folder:<12} found {len(files):4d}  usable {kept:4d}")
+            ingest_files(
+                files,
+                target_name,
+                "g12",
+                f"Garbage12/{src_folder}",
+                found_total=total_found,
+            )
 
     if organic_dir is not None and (
         garbage12_dir is None or not (garbage12_dir / "biological").is_dir()
     ):
         organic_files = _image_files(organic_dir)
         total_organic = len(organic_files)
-        random.Random(SEED).shuffle(organic_files)
         if max_organic:
+            random.Random(SEED).shuffle(organic_files)
             organic_files = organic_files[:max_organic]
-        kept_organic = 0
-        for path in organic_files:
-            if not _valid_image(path):
-                bad_files.append(str(path))
-                continue
-            digest = hashlib.md5(path.read_bytes()).hexdigest()
-            if digest in seen_hashes:
-                duplicates += 1
-                continue
-            seen_hashes.add(digest)
-            grouped["organic"].append((path, "g12"))
-            kept_organic += 1
-        per_source["Organic/biological"] = {
-            "found": total_organic,
-            "kept": kept_organic,
-        }
-        print(f"  Organic (biological) found {total_organic:4d}  usable {kept_organic:4d}")
+        ingest_files(
+            organic_files,
+            "organic",
+            "g12",
+            "Organic/biological",
+            found_total=total_organic,
+        )
+
+    kept_candidates, near_dups, cross_class_dups = _deduplicate_perceptual(candidates)
+    for item in kept_candidates:
+        grouped[item["target"]].append((item["path"], item["source_tag"]))
+        per_source[item["source_label"]]["kept"] += 1
 
     stats = {
         "bad_files_removed": len(bad_files),
-        "duplicates_removed": duplicates,
+        "duplicates_removed": exact_duplicates + near_dups,
+        "exact_duplicates_removed": exact_duplicates,
+        "near_duplicates_removed": near_dups,
+        "cross_class_collisions_removed": cross_class_dups,
         "per_source": per_source,
     }
     if bad_files:
         print(f"  Removed {len(bad_files)} corrupt/unreadable image(s).")
-    if duplicates:
-        print(f"  Removed {duplicates} duplicate image(s).")
+    if exact_duplicates:
+        print(f"  Removed {exact_duplicates} exact MD5 duplicate(s).")
+    if near_dups:
+        print(f"  Removed {near_dups} perceptual near-duplicate(s).")
+    if cross_class_dups:
+        print(f"  Removed {cross_class_dups} ambiguous cross-class collision(s).")
     return grouped, stats
 
 
