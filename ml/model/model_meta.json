@@ -4,7 +4,7 @@
   "backbone": "efficientnetv2-b0",
   "model_name": "EfficientNetV2B0 transfer learning",
   "model_file": "ecosort_model.keras",
-  "baseline_file": null,
+  "baseline_file": "baseline_cnn.keras",
   "input_size": [
     224,
     224
@@ -21,17 +21,18 @@
   "tta_enabled": true,
   "temperature": 0.592,
   "uncertain_threshold": 0.6,
-  "trained_at": "2026-11-29T09:34:02+00:00",
+  "trained_at": "2026-12-06T16:48:24+00:00",
   "selected_phase": "fine-tune",
-  "validation_accuracy": 0.9737,
+  "validation_accuracy": 0.975733,
+  "note": "DEMO status is shown until evaluate.py has run on the held-out test set and written metrics.json.",
   "tta_views": 4,
-  "test_accuracy": 0.9666,
-  "single_view_accuracy": 0.9646,
+  "test_accuracy": 0.9697,
+  "single_view_accuracy": 0.9687,
   "test_accuracy_ci95": [
-    0.9555,
-    0.9767
+    0.9585,
+    0.9798
   ],
-  "macro_f1": 0.9652,
-  "evaluated_at": "2026-11-29T09:39:34+00:00",
+  "macro_f1": 0.9678,
+  "evaluated_at": "2026-12-06T16:49:19+00:00",
   "evaluation_test_size": 989
 }

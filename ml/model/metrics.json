@@ -1,6 +1,6 @@
 {
   "demo": false,
-  "evaluated_at": "2026-11-29T09:39:34+00:00",
+  "evaluated_at": "2026-12-06T16:49:19+00:00",
   "model": {
     "name": "EfficientNetV2B0 transfer learning (head + fine-tuned, 4-view TTA)",
     "backbone": "efficientnetv2-b0",
@@ -52,202 +52,202 @@
   },
   "test": {
     "total": 989,
-    "accuracy": 0.9666,
-    "macro_precision": 0.9659,
-    "macro_recall": 0.965,
-    "macro_f1": 0.9652,
-    "weighted_precision": 0.9669,
-    "weighted_recall": 0.9666,
-    "weighted_f1": 0.9665,
+    "accuracy": 0.9697,
+    "macro_precision": 0.9661,
+    "macro_recall": 0.9701,
+    "macro_f1": 0.9678,
+    "weighted_precision": 0.9703,
+    "weighted_recall": 0.9697,
+    "weighted_f1": 0.9698,
     "per_class": {
       "plastic": {
-        "precision": 0.975,
-        "recall": 0.9,
-        "f1": 0.936,
+        "precision": 0.976,
+        "recall": 0.9385,
+        "f1": 0.9569,
         "support": 130
       },
       "paper": {
-        "precision": 0.9688,
-        "recall": 0.981,
-        "f1": 0.9748,
+        "precision": 0.9684,
+        "recall": 0.9684,
+        "f1": 0.9684,
         "support": 158
       },
       "cardboard": {
-        "precision": 0.9778,
-        "recall": 0.9851,
-        "f1": 0.9814,
+        "precision": 0.9704,
+        "recall": 0.9776,
+        "f1": 0.974,
         "support": 134
       },
       "glass": {
-        "precision": 0.9671,
-        "recall": 0.9703,
-        "f1": 0.9687,
+        "precision": 0.9832,
+        "recall": 0.967,
+        "f1": 0.975,
         "support": 303
       },
       "metal": {
-        "precision": 0.9339,
-        "recall": 0.9741,
-        "f1": 0.9536,
+        "precision": 0.912,
+        "recall": 0.9828,
+        "f1": 0.9461,
         "support": 116
       },
       "organic": {
-        "precision": 0.9732,
-        "recall": 0.9797,
-        "f1": 0.9764,
+        "precision": 0.9865,
+        "recall": 0.9865,
+        "f1": 0.9865,
         "support": 148
       }
     },
     "confusion_matrix": [
       [
-        117,
+        122,
         1,
         0,
-        8,
-        3,
+        4,
+        2,
         1
       ],
       [
         0,
-        155,
-        1,
-        0,
-        2,
-        0
-      ],
-      [
-        0,
-        2,
-        132,
-        0,
-        0,
-        0
-      ],
-      [
+        153,
         3,
         0,
+        2,
+        0
+      ],
+      [
+        1,
+        2,
+        131,
         0,
-        294,
-        3,
-        3
+        0,
+        0
+      ],
+      [
+        2,
+        0,
+        0,
+        293,
+        7,
+        1
       ],
       [
         0,
         2,
         0,
-        1,
-        113,
+        0,
+        114,
         0
       ],
       [
         0,
         0,
-        2,
+        1,
         1,
         0,
-        145
+        146
       ]
     ],
     "confusion_matrix_normalized": [
       [
-        0.9,
+        0.9385,
         0.0077,
         0.0,
-        0.0615,
-        0.0231,
+        0.0308,
+        0.0154,
         0.0077
       ],
       [
         0.0,
-        0.981,
-        0.0063,
+        0.9684,
+        0.019,
         0.0,
         0.0127,
         0.0
       ],
       [
-        0.0,
+        0.0075,
         0.0149,
-        0.9851,
+        0.9776,
         0.0,
         0.0,
         0.0
       ],
       [
-        0.0099,
+        0.0066,
         0.0,
         0.0,
-        0.9703,
-        0.0099,
-        0.0099
+        0.967,
+        0.0231,
+        0.0033
       ],
       [
         0.0,
         0.0172,
         0.0,
-        0.0086,
-        0.9741,
+        0.0,
+        0.9828,
         0.0
       ],
       [
         0.0,
         0.0,
-        0.0135,
+        0.0068,
         0.0068,
         0.0,
-        0.9797
+        0.9865
       ]
     ],
     "ci_95": {
       "accuracy": [
-        0.9555,
-        0.9767
+        0.9585,
+        0.9798
       ],
       "macro_f1": [
-        0.9533,
-        0.9756
+        0.9559,
+        0.9781
       ]
     }
   },
   "single_view": {
-    "accuracy": 0.9646,
-    "macro_f1": 0.9632,
-    "macro_precision": 0.9649,
-    "macro_recall": 0.9625,
+    "accuracy": 0.9687,
+    "macro_f1": 0.9666,
+    "macro_precision": 0.9651,
+    "macro_recall": 0.9685,
     "per_class": {
       "plastic": {
-        "precision": 0.9746,
-        "recall": 0.8846,
-        "f1": 0.9274,
+        "precision": 0.9683,
+        "recall": 0.9385,
+        "f1": 0.9531,
         "support": 130
       },
       "paper": {
-        "precision": 0.9627,
-        "recall": 0.981,
-        "f1": 0.9718,
+        "precision": 0.9565,
+        "recall": 0.9747,
+        "f1": 0.9655,
         "support": 158
       },
       "cardboard": {
-        "precision": 0.9851,
-        "recall": 0.9851,
-        "f1": 0.9851,
+        "precision": 0.9774,
+        "recall": 0.9701,
+        "f1": 0.9738,
         "support": 134
       },
       "glass": {
-        "precision": 0.9608,
-        "recall": 0.9703,
-        "f1": 0.9655,
+        "precision": 0.9832,
+        "recall": 0.967,
+        "f1": 0.975,
         "support": 303
       },
       "metal": {
-        "precision": 0.9262,
+        "precision": 0.9187,
         "recall": 0.9741,
-        "f1": 0.9496,
+        "f1": 0.9456,
         "support": 116
       },
       "organic": {
-        "precision": 0.9797,
-        "recall": 0.9797,
-        "f1": 0.9797,
+        "precision": 0.9865,
+        "recall": 0.9865,
+        "f1": 0.9865,
         "support": 148
       }
     }
@@ -255,39 +255,39 @@
   "by_source": {
     "trashnet": {
       "total": 369,
-      "accuracy": 0.9512,
-      "macro_f1": 0.9504
+      "accuracy": 0.9485,
+      "macro_f1": 0.9477
     },
     "garbage12": {
       "total": 620,
-      "accuracy": 0.9758,
-      "macro_f1": 0.9709
+      "accuracy": 0.9823,
+      "macro_f1": 0.977
     }
   },
   "calibration": {
     "method": "temperature_scaling",
     "fit_split": "val",
     "temperature": 0.592,
-    "nll_val_before": 0.1499,
-    "nll_val_after": 0.0914,
-    "nll_test_before": 0.1663,
-    "nll_test_after": 0.1134,
-    "ece_val_before": 0.0732,
-    "ece_val_after": 0.0096,
-    "ece_test_before": 0.0711,
-    "ece_test_after": 0.0114,
-    "selective_coverage_60": 0.9818,
-    "selective_accuracy_60": 0.9743
+    "nll_val_before": 0.1458,
+    "nll_val_after": 0.088,
+    "nll_test_before": 0.1595,
+    "nll_test_after": 0.1036,
+    "ece_val_before": 0.0741,
+    "ece_val_after": 0.014,
+    "ece_test_before": 0.0744,
+    "ece_test_after": 0.0102,
+    "selective_coverage_60": 0.9828,
+    "selective_accuracy_60": 0.9763
   },
   "baseline": null,
   "training": {
     "backbone": "efficientnetv2-b0",
     "selected_phase": "fine-tune",
-    "validation_accuracy": 0.9737,
+    "validation_accuracy": 0.975733,
     "baseline_validation_accuracy": null,
     "head_epochs": 6,
     "finetune_epochs": 16,
-    "training_seconds": 6343.0,
+    "training_seconds": 1928.2,
     "class_weights": {
       "0": 1.2648514851485149,
       "1": 1.0442779291553133,
