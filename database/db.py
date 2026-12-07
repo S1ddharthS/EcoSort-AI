@@ -97,6 +97,16 @@ def add_prediction(image_path: str, predicted_class: str, confidence: float) -> 
     return dict(row)
 
 
+def get_prediction(prediction_id: int) -> dict | None:
+    """Return a single saved prediction by id, or None if absent."""
+    row = get_db().execute(
+        "SELECT id, image_path, predicted_class, confidence, created_at "
+        "FROM predictions WHERE id = ?",
+        (prediction_id,),
+    ).fetchone()
+    return dict(row) if row else None
+
+
 def list_predictions(category: str | None = None) -> list[dict]:
     """Return predictions, newest first, optionally filtered by category."""
     if category:

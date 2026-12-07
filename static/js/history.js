@@ -15,6 +15,12 @@
   const emptyText = document.getElementById("history-empty-text");
   const emptyAction = document.getElementById("history-empty-action");
   const showAllButton = document.getElementById("show-all-button");
+  const detailDialog = document.getElementById("history-detail-dialog");
+  const detailTitle = document.getElementById("history-detail-title");
+  const detailEyebrow = document.getElementById("history-detail-eyebrow");
+  const detailCatIcon = document.getElementById("history-detail-cat-icon");
+  const detailContent = document.getElementById("history-detail-content");
+  const detailClose = document.getElementById("history-detail-close");
   const filterButtons = Array.from(document.querySelectorAll(".filter-pill"));
   const esc =
     (window.EcoSort && window.EcoSort.escapeHtml) ||
@@ -32,7 +38,9 @@
     items: [],
     total: 0,
     controller: null,
-    loading: false
+    loading: false,
+    activeDetailId: null,
+    analysisCache: {}
   };
 
   const categoryIcons = {
@@ -204,14 +212,321 @@
       "</span>" +
       '<span class="history-note">' +
       (item.uncertain ? "No bin advice given" : "Recycling advice shown") +
-      "</span></div>" +
+      "</span>" +
+      '<button class="history-detail-trigger" type="button" data-id="' +
+      Number(item.id) +
+      '" aria-label="View detailed analysis for ' +
+      esc(item.display_name) +
+      '">View details ' +
+      icon("arrow-right", "icon icon-sm") +
+      "</button></div>" +
       "</div></article>"
     );
   }
 
+  function listItems(items, tone) {
+    return (items || [])
+      .map(function (entry) {
+        return (
+          "<li>" +
+          icon(tone === "do" ? "check" : "x") +
+          "<span>" +
+          esc(entry) +
+          "</span></li>"
+        );
+      })
+      .join("");
+  }
+
+  function renderTopPredictions(topPredictions) {
+    return (topPredictions || [])
+      .map(function (prediction) {
+        const percent = Math.round(Number(prediction.confidence) * 100);
+        return (
+          '<div class="top-prediction" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' +
+          percent +
+          '" aria-label="' +
+          esc(prediction.display_name) +
+          ": " +
+          percent +
+          ' percent">' +
+          '<div class="top-prediction-head"><span>' +
+          catIcon(prediction.category, "icon icon-sm") +
+          " " +
+          esc(prediction.display_name) +
+          '</span><span class="top-prediction-value">' +
+          percent +
+          "%</span></div>" +
+          '<div class="prediction-track"><span style="width: ' +
+          percent +
+          '%"></span></div>' +
+          "</div>"
+        );
+      })
+      .join("");
+  }
+
+  function renderLiveAnalysisSection(analysis) {
+    const container = document.getElementById("history-detail-ai");
+    if (!container) return;
+    if (!analysis || !analysis.analysis_available) {
+      container.hidden = true;
+      return;
+    }
+    const topHtml =
+      analysis.top_predictions && analysis.top_predictions.length
+        ? '<div class="history-detail-side"><h3>Top 3 class probabilities</h3>' +
+          renderTopPredictions(analysis.top_predictions) +
+          "</div>"
+        : "";
+    const gradcamHtml = analysis.gradcam
+      ? '<div class="history-detail-gradcam"><h3>What the AI looked at (Grad-CAM)</h3><div class="gradcam-panel">' +
+        '<img src="' +
+        esc(analysis.gradcam) +
+        '" alt="Grad-CAM heatmap showing influential regions">' +
+        "<p>Warmer colours had stronger influence on this prediction.</p>" +
+        "</div></div>"
+      : "";
+    if (!topHtml && !gradcamHtml) {
+      container.hidden = true;
+      return;
+    }
+    container.hidden = false;
+    container.innerHTML = '<div class="history-detail-ai-grid">' + topHtml + gradcamHtml + "</div>";
+  }
+
+  async function loadDetailAnalysis(item) {
+    if (!item || !item.image_available) {
+      renderLiveAnalysisSection(null);
+      return;
+    }
+    if (state.analysisCache[item.id]) {
+      renderLiveAnalysisSection(state.analysisCache[item.id]);
+      return;
+    }
+    try {
+      const response = await fetch("/api/history/" + item.id + "/analysis", {
+        headers: { Accept: "application/json" }
+      });
+      if (!response.ok) throw new Error("Analysis request failed");
+      const payload = await response.json();
+      state.analysisCache[item.id] = payload;
+      if (state.activeDetailId === item.id) {
+        renderLiveAnalysisSection(payload);
+      }
+    } catch (error) {
+      if (state.activeDetailId === item.id) {
+        renderLiveAnalysisSection(null);
+      }
+    }
+  }
+
+  function closeDetail() {
+    state.activeDetailId = null;
+    if (detailDialog && detailDialog.open) {
+      detailDialog.close();
+    }
+  }
+
+  function openDetail(item) {
+    if (!item || !detailDialog || !detailContent) return;
+    state.activeDetailId = item.id;
+    const dateText = formatDate(item.created_at);
+    const percent =
+      item.confidence_percent != null
+        ? item.confidence_percent
+        : Math.round(Number(item.confidence) * 100);
+    const ringColor = item.uncertain
+      ? "var(--warning)"
+      : Number(item.confidence) >= 0.8
+      ? "var(--success)"
+      : "var(--warning)";
+
+    if (detailTitle) detailTitle.textContent = item.display_name;
+    if (detailEyebrow) {
+      detailEyebrow.textContent =
+        (item.uncertain ? "Low confidence · " : "Classification complete · ") + dateText;
+    }
+    if (detailCatIcon) {
+      detailCatIcon.className = "cat-icon cat-" + item.category + " result-cat-icon";
+      detailCatIcon.innerHTML = catIcon(item.category);
+    }
+
+    const photoMarkup = item.image_available
+      ? '<div class="history-detail-photo"><img src="' +
+        esc(item.image_url) +
+        '" alt="Saved photo of ' +
+        esc(item.display_name) +
+        '"></div>'
+      : '<div class="history-detail-photo history-detail-photo-empty cat-bg-soft-' +
+        esc(item.category) +
+        '">' +
+        catIcon(item.category, "icon icon-xl") +
+        "<p>Preview image no longer available on disk.</p></div>";
+
+    const confidenceMarkup =
+      '<div class="confidence-wrap"><div class="confidence-ring" role="img" aria-label="' +
+      percent +
+      ' percent confidence" style="--pct: ' +
+      percent +
+      "%;--ring-color: " +
+      ringColor +
+      '"><span>' +
+      percent +
+      '%</span></div><div><p class="confidence-label">' +
+      esc(item.confidence_label) +
+      '</p><p class="confidence-copy">Saved score for ' +
+      esc(item.display_name.toLowerCase()) +
+      ".</p></div></div>";
+
+    let bodyMarkup = "";
+    const rec = item.recommendation;
+    if (!item.uncertain && rec) {
+      const tone =
+        rec.recyclable === "Yes"
+          ? "positive"
+          : rec.recyclable === "No"
+          ? "negative"
+          : "caution";
+      const steps = (rec.how_to_prepare || [])
+        .map(function (step, idx) {
+          return (
+            '<li><span class="prep-number">' +
+            (idx + 1) +
+            "</span><span>" +
+            esc(step) +
+            "</span></li>"
+          );
+        })
+        .join("");
+      bodyMarkup =
+        '<div class="result-badges">' +
+        '<div class="status-panel status-panel-' +
+        tone +
+        '"><span class="status-panel-label">Recyclable</span><strong>' +
+        esc(rec.recyclable) +
+        "</strong><p>" +
+        (tone === "positive"
+          ? "This item is normally accepted in recycling."
+          : tone === "negative"
+          ? "Keep this out of your recycling bin."
+          : "Accepted items and bin colours depend on your local service.") +
+        "</p></div>" +
+        '<div class="status-panel status-panel-bin"><span class="status-panel-label">' +
+        icon("map-pin") +
+        " Typical bin</span><strong>" +
+        esc(rec.bin_colour) +
+        "</strong><p>Always check your local council's rules before binning.</p></div>" +
+        "</div>" +
+        '<section class="result-block" aria-label="How to prepare it"><div class="result-block-head"><h3>How to prepare it</h3><span class="muted-pill">' +
+        (rec.how_to_prepare || []).length +
+        ' steps</span></div><ol class="prep-steps">' +
+        steps +
+        "</ol></section>" +
+        '<div class="dos-grid">' +
+        '<section class="dos-card dos-yes" aria-label="Do"><h3>' +
+        icon("check-circle") +
+        ' Do</h3><ul class="check-list">' +
+        listItems(rec.do_list, "do") +
+        "</ul></section>" +
+        '<section class="dos-card dos-no" aria-label="Don\'t"><h3>' +
+        icon("x") +
+        ' Don\'t</h3><ul class="cross-list">' +
+        listItems(rec.dont_list, "dont") +
+        "</ul></section>" +
+        "</div>" +
+        '<div class="fact-panel">' +
+        icon("leaf") +
+        "<div><h3>Good to know</h3><p>" +
+        esc(rec.fun_fact) +
+        "</p></div></div>" +
+        '<p class="impact-copy"><strong>Why it matters:</strong> ' +
+        esc(rec.environmental_impact) +
+        "</p>";
+    } else {
+      const tips = (item.tips || [])
+        .map(function (tip) {
+          return "<li>" + icon("check") + "<span>" + esc(tip) + "</span></li>";
+        })
+        .join("");
+      bodyMarkup =
+        '<div class="history-detail-uncertain">' +
+        '<div class="history-detail-uncertain-head">' +
+        icon("question") +
+        "<div><h3>Not confident enough to recommend a bin</h3><p>" +
+        esc(
+          item.message ||
+            "Confidence was below the fallback threshold, so no recycling advice was given."
+        ) +
+        "</p></div></div>" +
+        (tips ? '<div class="uncertain-tips"><h4>Try again with</h4><ul class="check-list">' + tips + "</ul></div>" : "") +
+        "</div>";
+    }
+
+    const aiPlaceholder = item.image_available
+      ? '<section class="history-detail-ai" id="history-detail-ai"><p class="history-detail-loading">Loading top predictions & Grad-CAM focus...</p></section>'
+      : '<section class="history-detail-ai" id="history-detail-ai" hidden></section>';
+
+    detailContent.innerHTML =
+      '<div class="history-detail-hero">' +
+      photoMarkup +
+      '<div class="history-detail-summary">' +
+      confidenceMarkup +
+      '<p class="history-detail-timestamp">' +
+      icon("clock", "icon icon-sm") +
+      " Saved " +
+      esc(dateText) +
+      "</p></div></div>" +
+      aiPlaceholder +
+      bodyMarkup +
+      '<div class="history-detail-actions">' +
+      '<a class="btn btn-primary" href="/classify">' +
+      icon("scan") +
+      " Classify another</a>" +
+      '<a class="btn btn-ghost" href="/learn#category-' +
+      esc(item.category) +
+      '">' +
+      icon("book") +
+      " Full " +
+      esc(item.display_name.toLowerCase()) +
+      " guide</a>" +
+      '<button class="btn btn-ghost btn-danger-text" type="button" id="history-detail-delete">' +
+      icon("trash") +
+      " Delete</button></div>";
+
+    const deleteModalBtn = document.getElementById("history-detail-delete");
+    if (deleteModalBtn) {
+      deleteModalBtn.addEventListener("click", function () {
+        closeDetail();
+        deleteItem(item.id);
+      });
+    }
+
+    if (typeof detailDialog.showModal === "function") {
+      detailDialog.showModal();
+    } else {
+      detailDialog.setAttribute("open", "open");
+    }
+    loadDetailAnalysis(item);
+  }
+
+  function findItemById(id) {
+    return state.items.find(function (entry) {
+      return Number(entry.id) === Number(id);
+    });
+  }
+
   function bindCardEvents() {
+    grid.querySelectorAll(".history-card").forEach(function (card) {
+      card.addEventListener("click", function (event) {
+        if (event.target.closest(".delete-button")) return;
+        const item = findItemById(card.dataset.id);
+        if (item) openDetail(item);
+      });
+    });
     grid.querySelectorAll(".delete-button").forEach(function (button) {
-      button.addEventListener("click", function () {
+      button.addEventListener("click", function (event) {
+        event.stopPropagation();
         deleteItem(Number(button.dataset.id));
       });
     });
@@ -382,6 +697,20 @@
     state.filter = "";
     load();
   });
+
+  if (detailClose) {
+    detailClose.addEventListener("click", closeDetail);
+  }
+  if (detailDialog) {
+    detailDialog.addEventListener("click", function (event) {
+      if (event.target === detailDialog) {
+        closeDetail();
+      }
+    });
+    detailDialog.addEventListener("close", function () {
+      state.activeDetailId = null;
+    });
+  }
 
   load();
 })();

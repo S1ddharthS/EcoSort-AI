@@ -66,8 +66,26 @@
 
   <p class="history-footnote">{{ icon("info") }} History is stored in this app's local SQLite database. Clearing it also deletes the saved preview images.</p>
 </div>
+
+<dialog class="dialog history-detail-dialog" id="history-detail-dialog" aria-labelledby="history-detail-title">
+  <div class="dialog-card history-detail-card">
+    <div class="history-detail-header">
+      <div class="history-detail-title-group">
+        <span class="cat-icon" id="history-detail-cat-icon" aria-hidden="true"></span>
+        <div>
+          <p class="eyebrow" id="history-detail-eyebrow">Saved classification</p>
+          <h2 id="history-detail-title">Analysis details</h2>
+        </div>
+      </div>
+      <button class="icon-btn history-detail-close" id="history-detail-close" type="button" aria-label="Close analysis details">
+        {{ icon("x") }}
+      </button>
+    </div>
+    <div class="history-detail-content" id="history-detail-content"></div>
+  </div>
+</dialog>
 {% endblock %}
 
 {% block scripts %}
-<script src="{{ url_for('static', filename='js/history.js') }}?v=1" defer></script>
+<script src="{{ url_for('static', filename='js/history.js') }}?v=2" defer></script>
 {% endblock %}

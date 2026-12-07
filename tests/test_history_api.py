@@ -142,3 +142,39 @@ def test_missing_preview_file_is_reported_honestly(app, client):
     item = response.get_json()["items"][0]
     assert item["image_available"] is False
     assert item["image_url"].endswith("missing-file.jpg")
+
+
+def test_history_includes_recommendation_and_detail_endpoints(app, client, jpeg_bytes):
+    upload_folder = Path(app.config["UPLOAD_FOLDER"])
+    upload_folder.mkdir(parents=True, exist_ok=True)
+    (upload_folder / "valid.jpg").write_bytes(jpeg_bytes)
+    with app.app_context():
+        confident = db.add_prediction("uploads/valid.jpg", "paper", 0.91)
+        uncertain = db.add_prediction("uploads/missing-low.jpg", "metal", 0.45)
+
+    history = client.get("/api/history").get_json()["items"]
+    by_id = {item["id"]: item for item in history}
+    assert by_id[confident["id"]]["recommendation"]["category"] == "paper"
+    assert by_id[confident["id"]]["recommendation"]["how_to_prepare"]
+    assert by_id[confident["id"]]["tips"] == []
+    assert by_id[uncertain["id"]]["recommendation"] is None
+    assert by_id[uncertain["id"]]["tips"]
+    assert "below 60% confidence" in by_id[uncertain["id"]]["message"]
+
+    detail_resp = client.get(f"/api/history/{confident['id']}")
+    assert detail_resp.status_code == 200
+    assert detail_resp.get_json()["item"]["recommendation"]["category"] == "paper"
+
+    missing_detail = client.get("/api/history/99999")
+    assert missing_detail.status_code == 404
+
+    analysis_resp = client.get(f"/api/history/{confident['id']}/analysis")
+    assert analysis_resp.status_code == 200
+    analysis = analysis_resp.get_json()
+    assert analysis["analysis_available"] is True
+    assert len(analysis["top_predictions"]) == 3
+    assert analysis["gradcam"].startswith("data:image/png;base64,")
+
+    missing_img_analysis = client.get(f"/api/history/{uncertain['id']}/analysis")
+    assert missing_img_analysis.status_code == 200
+    assert missing_img_analysis.get_json()["analysis_available"] is False

@@ -283,25 +283,44 @@ def _uncertainty_threshold(service=None) -> float:
     return float(current_app.config["UNCERTAIN_THRESHOLD"])
 
 
-def _serialise_history_item(row: dict) -> dict:
+def _serialise_history_item(
+    row: dict, rec_lookup: dict[str, dict] | None = None
+) -> dict:
     confidence = float(row["confidence"])
+    category = row["predicted_class"]
     image_path = row["image_path"]
     image_name = _safe_upload_name(image_path)
     image_file = _upload_folder() / image_name if image_name else None
     threshold = _uncertainty_threshold(get_model())
+    uncertain = confidence < threshold
+    recommendation = None
+    if not uncertain:
+        recommendation = (
+            rec_lookup.get(category)
+            if rec_lookup is not None
+            else db.get_recommendation(category)
+        )
     return {
         "id": row["id"],
-        "category": row["predicted_class"],
-        "display_name": db.CLASS_DISPLAY.get(
-            row["predicted_class"], row["predicted_class"].title()
-        ),
+        "category": category,
+        "display_name": db.CLASS_DISPLAY.get(category, category.title()),
         "confidence": round(confidence, 4),
         "confidence_percent": round(confidence * 100),
         "confidence_label": confidence_label(confidence),
-        "uncertain": confidence < threshold,
+        "uncertain": uncertain,
         "image_url": _image_url(image_path),
         "image_available": bool(image_file and image_file.is_file()),
         "created_at": row["created_at"],
+        "recommendation": recommendation,
+        "tips": TIP_LIST if uncertain else [],
+        "message": (
+            "The model's best match was below "
+            f"{round(threshold * 100)}% confidence, so no "
+            "recycling advice is shown. Guessing could put the wrong item in "
+            "the wrong bin."
+            if uncertain
+            else None
+        ),
     }
 
 
@@ -525,8 +544,64 @@ def api_history():
             "That category isn't recognised. Choose one of the six EcoSort categories."
         )
     rows = db.list_predictions(category or None)
-    items = [_serialise_history_item(row) for row in rows]
+    rec_lookup = {rec["category"]: rec for rec in db.list_recommendations()}
+    items = [_serialise_history_item(row, rec_lookup=rec_lookup) for row in rows]
     return jsonify({"ok": True, "items": items, "count": len(items)})
+
+
+@bp.get("/api/history/<int:prediction_id>")
+def api_history_detail(prediction_id: int):
+    row = db.get_prediction(prediction_id)
+    if row is None:
+        raise ApiError(
+            "That item has already been deleted or doesn't exist.", status=404
+        )
+    return jsonify({"ok": True, "item": _serialise_history_item(row)})
+
+
+@bp.get("/api/history/<int:prediction_id>/analysis")
+def api_history_analysis(prediction_id: int):
+    row = db.get_prediction(prediction_id)
+    if row is None:
+        raise ApiError(
+            "That item has already been deleted or doesn't exist.", status=404
+        )
+    image_name = _safe_upload_name(row["image_path"])
+    image_file = _upload_folder() / image_name if image_name else None
+    service = get_model()
+    if not image_file or not image_file.is_file() or not service.loaded:
+        return jsonify(
+            {
+                "ok": True,
+                "analysis_available": False,
+                "top_predictions": [],
+                "gradcam": None,
+            }
+        )
+
+    try:
+        result = service.predict(image_file.read_bytes())
+        gradcam = None
+        if current_app.config["GRADCAM_ENABLED"]:
+            gradcam = service.explain(result["image_array"], row["predicted_class"])
+        return jsonify(
+            {
+                "ok": True,
+                "analysis_available": True,
+                "top_predictions": result.get("top_predictions", []),
+                "gradcam": gradcam,
+            }
+        )
+    except Exception as exc:  # noqa: BLE001 - detail modal degrades gracefully
+        logger.warning("History analysis unavailable for id=%s: %s", prediction_id, exc)
+        return jsonify(
+            {
+                "ok": True,
+                "analysis_available": False,
+                "top_predictions": [],
+                "gradcam": None,
+            }
+        )
 
 
 @bp.delete("/api/history/<int:prediction_id>")

@@ -160,6 +160,13 @@ def test_upload_result_history_delete_flow(e2e_server, page):
     assert cards.count() >= 1
     expect(page.locator("#history-total")).to_have_text("1")
 
+    cards.first.locator(".history-detail-trigger").click()
+    expect(page.locator("#history-detail-dialog")).to_be_visible(timeout=10000)
+    expect(page.locator("#history-detail-title")).to_be_visible()
+    expect(page.locator("#history-detail-ai .top-prediction").first).to_be_visible(timeout=15000)
+    page.locator("#history-detail-close").click()
+    expect(page.locator("#history-detail-dialog")).not_to_be_visible()
+
     cards.first.locator(".delete-button").click()
     expect(page.locator("#confirm-dialog")).to_be_visible()
     page.locator("#confirm-accept").click()
